@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace PBZTrainer.Views
 {
@@ -13,21 +14,118 @@ namespace PBZTrainer.Views
         public static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
         public static Style Style(string key) => (Style)Application.Current.Resources[key];
 
-        public static TextBlock Text(string text, double size = 12.5, string colorKey = "Text", bool bold = false)
+        public static TextBlock Text(string text, double size = 12.5, string colorKey = "Text", bool bold = false, bool wrap = false)
         {
             var tb = new TextBlock
             {
                 Text = text,
                 FontSize = size,
                 Foreground = Brush(colorKey),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextTrimming = wrap ? TextTrimming.None : TextTrimming.CharacterEllipsis,
+                TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             if (bold) tb.FontWeight = FontWeights.SemiBold;
             return tb;
         }
 
-        public static TextBlock Sub(string text, double size = 11.5) => Text(text, size, "SubText");
+        public static TextBlock Sub(string text, double size = 11.5, bool wrap = false) => Text(text, size, "SubText", false, wrap);
+
+        /// <summary>状态/计数文字：warn=true 用告警色（错误、需先连接等），否则用次要色。</summary>
+        public static void SetCount(TextBlock label, string text, bool warn = false)
+        {
+            label.Text = text;
+            label.Foreground = Brush(warn ? "Warn" : "SubText");
+        }
+
+        /// <summary>列表空状态：居中一行灰字，叠在列表上。</summary>
+        public static TextBlock EmptyHint(string text) => new TextBlock
+        {
+            Text = text,
+            Style = Style("Sub"),
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(24),
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed
+        };
+
+        /// <summary>放大镜图标（矢量，不依赖 emoji 字体回退）。</summary>
+        public static FrameworkElement Magnifier(string color = "#6E6673")
+        {
+            var brush = (Brush)new BrushConverter().ConvertFromString(color);
+            var grid = new Grid
+            {
+                Width = 14, Height = 14,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                IsHitTestVisible = false
+            };
+            grid.Children.Add(new Ellipse
+            {
+                Width = 9.5, Height = 9.5, Stroke = brush, StrokeThickness = 1.4,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top
+            });
+            grid.Children.Add(new Path
+            {
+                Data = Geometry.Parse("M 9.4,9.4 L 13.4,13.4"),
+                Stroke = brush, StrokeThickness = 1.6,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            });
+            return grid;
+        }
+
+        /// <summary>把搜索框包成「图标 + 输入框 + 占位文字」；宽度跟原来一样，占位在有输入时隐藏。</summary>
+        public static Grid SearchHost(TextBox box, string hint)
+        {
+            double width = box.Width;
+            box.Width = double.NaN;
+            box.Padding = new Thickness(26, 3, 8, 3);
+            FrameworkElement icon = Magnifier();
+            icon.Margin = new Thickness(9, 0, 0, 0);
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            TextBlock label = Sub(hint);
+            label.Margin = new Thickness(26, 0, 0, 0);
+            label.IsHitTestVisible = false;
+            var grid = new Grid { Width = width };
+            grid.Children.Add(box);
+            grid.Children.Add(icon);
+            grid.Children.Add(label);
+            box.TextChanged += (_, __) => label.Visibility = string.IsNullOrEmpty(box.Text) ? Visibility.Visible : Visibility.Collapsed;
+            return grid;
+        }
+
+        public static T Find<T>(DependencyObject root) where T : DependencyObject
+        {
+            if (root == null) return null;
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is T typed) return typed;
+                T found = Find<T>(child);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        /// <summary>让「名称」列吃掉列表剩余宽度：固定列宽的总和比容器窄时，右侧会露出一条空表头。</summary>
+        public static void FitNameColumn(ListView list, GridViewColumn name, double otherColumns)
+        {
+            // 这些列表的列数固定、名称列自动适配，不该出现横向滚动条（出现就说明列宽算大了一点点）
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+
+            void Update()
+            {
+                if (list.ActualWidth <= 0) return;
+                // 竖向滚动条可能出现也可能不出现（数据加载前后会变），按「一定在」预留
+                double width = list.ActualWidth - otherColumns - 16;
+                if (width > 120) name.Width = width;
+            }
+            list.SizeChanged += (_, __) => Update();
+            list.Loaded += (_, __) => Update();
+        }
 
         public static Button Button(string content, Action click, string styleKey = "Ghost", double height = 28, double width = double.NaN, double fontSize = 12)
         {

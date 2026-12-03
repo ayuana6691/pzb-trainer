@@ -127,6 +127,7 @@ namespace PBZTrainer.Views
             Height = 84
         };
         private readonly TextBox _log = Ui.LogBox(104);
+        private readonly TextBlock _empty = Ui.EmptyHint("");
         private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal };
         private readonly TextBox _countBox = Ui.Input("1", 76);
         private readonly TextBox _distBox = Ui.Input("800", 76);
@@ -138,7 +139,7 @@ namespace PBZTrainer.Views
         private readonly Button _assist;
         private readonly TextBlock _warn = Ui.Sub("");
         private readonly TextBlock _status2 = Ui.Sub("");
-        private StackPanel _extraRow;
+        private Grid _catRow;
         private bool _assistOn;
         private readonly Button _restoreAll;
 
@@ -162,16 +163,16 @@ namespace PBZTrainer.Views
             var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var titleStack = Ui.Col(2, Ui.Text(title, 17, "Text", true), Ui.Sub(subtitle));
+            var titleStack = Ui.Col(2, Ui.Text(title, 17, "Text", true), Ui.Sub(subtitle, 11.5, wrap: true));
             titleStack.VerticalAlignment = VerticalAlignment.Center;
             header.Children.Add(titleStack);
 
             var right = Ui.Row(8);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             right.Children.Add(_count);
-            _search.Margin = new Thickness(8, 0, 0, 0);
-            right.Children.Add(_search);
-            _search.Background = Ui.Brush("Chip");
+            var searchHost = Ui.SearchHost(_search, "搜索名称 / 分类 / 代号");
+            searchHost.Margin = new Thickness(8, 0, 0, 0);
+            right.Children.Add(searchHost);
             var refresh = Ui.Button("刷新目录", () => _ = LoadAsync(), "AccentBtn", 28, 86, 11.5);
             refresh.Margin = new Thickness(8, 0, 0, 0);
             right.Children.Add(refresh);
@@ -213,17 +214,18 @@ namespace PBZTrainer.Views
             catPrev.Margin = new Thickness(0, 0, 6, 0);
             catNext.Margin = new Thickness(6, 0, 0, 0);
 
-            var catRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
-            catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            catRow.Children.Add(catPrev);
+            _catRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _catRow.Children.Add(catPrev);
             Grid.SetColumn(_catScroll, 1);
-            catRow.Children.Add(_catScroll);
+            _catRow.Children.Add(_catScroll);
             Grid.SetColumn(catNext, 2);
-            catRow.Children.Add(catNext);
-            Grid.SetRow(catRow, 1);
-            Children.Add(catRow);
+            _catRow.Children.Add(catNext);
+            Grid.SetRow(_catRow, 1);
+            _catRow.Visibility = Visibility.Collapsed;   // 读到目录后按需显示
+            Children.Add(_catRow);
 
             // 主体
             var body = new ListDetailGrid(BuildList(), BuildDetail(), preferredDetailWidth: 470);
@@ -261,7 +263,8 @@ namespace PBZTrainer.Views
         {
             var panel = Ui.Panel(null, new Thickness(0));
             var gv = new GridView();
-            gv.Columns.Add(new GridViewColumn { Header = "名称", DisplayMemberBinding = new Binding("Name"), Width = 210 });
+            var nameColumn = new GridViewColumn { Header = "名称", DisplayMemberBinding = new Binding("Name"), Width = 210 };
+            gv.Columns.Add(nameColumn);
             gv.Columns.Add(new GridViewColumn { Header = "分类", DisplayMemberBinding = new Binding("Category"), Width = 110 });
             string head = _mode switch
             {
@@ -277,6 +280,7 @@ namespace PBZTrainer.Views
                 DisplayMemberBinding = new Binding("StateColumn"),
                 Width = 120
             });
+            Ui.FitNameColumn(_list, nameColumn, 230);
             _list.View = gv;
             _list.Background = Ui.Brush("Card");
             _list.Foreground = Ui.Brush("Text");
@@ -299,7 +303,10 @@ namespace PBZTrainer.Views
 
             _list.ItemContainerStyle = Ui.Style("GridViewRow");
             _list.SelectionChanged += (_, __) => ShowDetail(_selected);
-            panel.Child = _list;
+            var listHost = new Grid();
+            listHost.Children.Add(_list);
+            listHost.Children.Add(_empty);
+            panel.Child = listHost;
             return panel;
         }
 
@@ -427,16 +434,18 @@ namespace PBZTrainer.Views
         {
             if (!_bridge.IsConnected)
             {
-                _count.Text = "请先连接游戏";
+                Ui.SetCount(_count, "请先连接游戏", true);
+                _empty.Text = "请先连接游戏，再点「刷新目录」";
+                _empty.Visibility = Visibility.Visible;
                 return;
             }
-            _count.Text = "正在读取目录…";
+            Ui.SetCount(_count, "正在读取目录…");
             try
             {
                 var r = await _bridge.CatalogAsync(_loadType);
                 if (!r.Flag("ok", false))
                 {
-                    _count.Text = r.Str("message") ?? "目录读取失败";
+                    Ui.SetCount(_count, r.Str("message") ?? "目录读取失败", true);
                     return;
                 }
                 var items = r["items"] as JsonArray;
@@ -486,7 +495,7 @@ namespace PBZTrainer.Views
             }
             catch (Exception ex)
             {
-                _count.Text = "目录读取失败";
+                Ui.SetCount(_count, "目录读取失败", true);
                 Ui.Log(_log, "读取失败：" + ex.Message);
             }
         }
@@ -687,6 +696,8 @@ namespace PBZTrainer.Views
                 if (c != _categoryValue) btn.IsChecked = false;
                 _categoryBar.Children.Add(btn);
             }
+            // 只有「全部」时没有可滚的分类，箭头行整行收起来
+            _catRow.Visibility = cats.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void ApplyFilter(bool refreshed = false)
@@ -721,7 +732,9 @@ namespace PBZTrainer.Views
             }
 
             CatalogSelection.BindRows(_list, rows, refreshed);
-            _count.Text = rows.Count == _all.Count ? $"{rows.Count} 项" : $"{rows.Count} / {_all.Count} 项";
+            Ui.SetCount(_count, rows.Count == _all.Count ? $"{rows.Count} 项" : $"{rows.Count} / {_all.Count} 项");
+            _empty.Text = _all.Count == 0 ? "目录还是空的：连接游戏并进入存档后点「刷新目录」" : "没有匹配的条目，试试其他关键词";
+            _empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         /// <summary>匹配打分：0 完全相等、1 前缀、2 名称包含、3 代号包含、4 说明包含、5 松散子序列，-1 不匹配。</summary>
@@ -761,6 +774,7 @@ namespace PBZTrainer.Views
             {
                 _detailTitle.Text = "选择左侧条目";
                 _detailMeta.Text = _desc.Text = _owned.Text = _warn.Text = "";
+                _desc.Visibility = Visibility.Collapsed;
                 if (_mode == CatalogMode.Inventory) _countBox.Clear();
                 _spawnHotkeyPicker.Visibility = Visibility.Collapsed;
                 EndCapture();
@@ -768,7 +782,9 @@ namespace PBZTrainer.Views
             }
             _detailTitle.Text = row.Name;
             _detailMeta.Text = $"{row.Category}  ·  {row.Id}";
-            _desc.Text = string.IsNullOrWhiteSpace(row.Desc) ? "（无说明）" : row.Desc;
+            _desc.Text = string.IsNullOrWhiteSpace(row.Desc) ? "" : row.Desc;
+            // 没有说明时把这块固定高度的空白收起来
+            _desc.Visibility = string.IsNullOrWhiteSpace(_desc.Text) ? Visibility.Collapsed : Visibility.Visible;
             if (_mode == CatalogMode.Inventory)
             {
                 _owned.Text = $"当前持有 {row.Owned:0.##}" + (row.MaxValue > 0 ? $" / 上限 {row.MaxValue:0}" : "") + (row.Equipped ? "  · 已装备" : "");
@@ -1000,8 +1016,11 @@ namespace PBZTrainer.Views
         {
             if (!_delete.IsEnabled || _selected == null) return;
             var row = _selected;
-            var answer = MessageBox.Show($"确认删除「{row.Name}」的整个持有记录？\n该操作不能通过关闭修改器撤销。",
-                "删除物品", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+            var owner = Window.GetWindow(this);
+            string prompt = $"确认删除「{row.Name}」的整个持有记录？\n该操作不能通过关闭修改器撤销。";
+            var answer = owner != null
+                ? MessageBox.Show(owner, prompt, "删除物品", MessageBoxButton.OKCancel, MessageBoxImage.Warning)
+                : MessageBox.Show(prompt, "删除物品", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
             if (answer != MessageBoxResult.OK || _selected != row) { Ui.Log(_log, "已取消删除"); return; }
             _running = true;
             UpdateRowActions();

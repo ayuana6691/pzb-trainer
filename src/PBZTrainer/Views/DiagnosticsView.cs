@@ -36,12 +36,13 @@ namespace PBZTrainer.Views
             Margin = new Thickness(22, 4, 22, 0);
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Children.Add(Ui.Col(2, Ui.Text("连接诊断", 17, "Text", true),
-                Ui.Sub("连接异常、一直显示「等待进入场景」、某个目录读不出来时，先跑一次诊断，把结果发给作者。")));
+                Ui.Sub("连接异常、一直显示「等待进入场景」、某个目录读不出来时，先跑一次诊断，把结果发给作者。", 11.5, wrap: true)));
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             buttons.Children.Add(Ui.Button("开始诊断", () => _ = RunAsync(), "AccentBtn", 30, 92, 12));
@@ -80,9 +81,10 @@ namespace PBZTrainer.Views
             Grid.SetRow(body, 1);
             Children.Add(body);
 
-            var bar = Ui.Panel(_status);
-            bar.VerticalAlignment = VerticalAlignment.Bottom;
-            Grid.SetRow(bar, 1);
+            // 状态条单独占一行：放在输出区同一行会盖住最后几行诊断文本
+            var bar = Ui.Panel(_status, new Thickness(14, 8, 14, 8));
+            bar.Margin = new Thickness(0, 8, 0, 0);
+            Grid.SetRow(bar, 2);
             Children.Add(bar);
 
             Loaded += (_, __) => { if (string.IsNullOrEmpty(_output.Text)) _ = RunAsync(); };

@@ -9,8 +9,6 @@
         <ResourceDictionary>
 
             <local:BoolToVisibilityConverter x:Key="Vis"/>
-            <local:InverseBoolToVisibilityConverter x:Key="InvVis"/>
-            <local:InverseBoolConverter x:Key="InvBool"/>
             <local:TextToVisibilityConverter x:Key="TextVis"/>
 
             <!-- 水墨暗色 + 朱砂红 -->
@@ -261,6 +259,8 @@
             <Style x:Key="ValueBox" TargetType="TextBox">
                 <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
                 <Setter Property="FontSize" Value="12.5"/>
+                <!-- 26 高时内容区只剩约 18 DIP，12.5px 雅黑的行高约 21 DIP，文字上下会被裁掉 -->
+                <Setter Property="MinHeight" Value="28"/>
                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                 <Setter Property="CaretBrush" Value="{DynamicResource Accent}"/>
                 <Setter Property="Background" Value="{DynamicResource Chip}"/>
@@ -311,11 +311,11 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Thumb">
                             <Grid Background="Transparent">
-                                <Border x:Name="grip" Background="{DynamicResource SubText}" CornerRadius="4" Margin="2"/>
+                                <Border x:Name="grip" Background="{DynamicResource SwitchOff}" CornerRadius="3" Margin="2,3"/>
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="grip" Property="Background" Value="{DynamicResource Text}"/>
+                                    <Setter TargetName="grip" Property="Background" Value="{DynamicResource Divider}"/>
                                 </Trigger>
                                 <Trigger Property="IsDragging" Value="True">
                                     <Setter TargetName="grip" Property="Background" Value="{DynamicResource ControlFocus}"/>
@@ -338,7 +338,7 @@
             </Style>
 
             <Style TargetType="ScrollBar">
-                <Setter Property="Width" Value="12"/>
+                <Setter Property="Width" Value="10"/>
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Template">
                     <Setter.Value>
@@ -369,7 +369,7 @@
                 <Style.Triggers>
                     <Trigger Property="Orientation" Value="Horizontal">
                         <Setter Property="Width" Value="Auto"/>
-                        <Setter Property="Height" Value="12"/>
+                        <Setter Property="Height" Value="10"/>
                     </Trigger>
                 </Style.Triggers>
             </Style>

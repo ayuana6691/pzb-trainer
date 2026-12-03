@@ -51,13 +51,13 @@ namespace PBZTrainer.Views
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var header = Ui.Col(3, Ui.Text("一键全收集", 17, "Text", true),
-                Ui.Sub("只补缺失项，逐项回读；执行前会再次确认。会修改当前存档，建议先备份。"));
+                Ui.Sub("只补缺失项，逐项回读；执行前会再次确认。会修改当前存档，建议先备份。", 11.5, wrap: true));
             header.Margin = new Thickness(0, 0, 0, 10);
             Children.Add(header);
 
             var body = new Grid();
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.5, GridUnitType.Star), MinWidth = 320 });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 240 });
             var list = new StackPanel();
             foreach (var (kind, title, desc) in Kinds) list.Children.Add(BuildCard(kind, title, desc));
             body.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, 10, 0) });
@@ -67,7 +67,7 @@ namespace PBZTrainer.Views
             Grid.SetRow(body, 1);
             Children.Add(body);
 
-            var footer = Ui.Sub("提示：全收集会真实写入存档进度，关闭修改器不会撤销。");
+            var footer = Ui.Sub("提示：全收集会真实写入存档进度，关闭修改器不会撤销。", 11.5, wrap: true);
             footer.Margin = new Thickness(0, 8, 0, 0);
             Grid.SetRow(footer, 2);
             Children.Add(footer);
@@ -89,10 +89,11 @@ namespace PBZTrainer.Views
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var t = Ui.Col(2, Ui.Text(title, 14.5, "Text", true), Ui.Sub(desc));
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var t = Ui.Col(2, Ui.Text(title, 14.5, "Text", true, wrap: true), Ui.Sub(desc, 11.5, wrap: true));
             head.Children.Add(t);
             var buttons = Ui.Row(8, run, stop);
-            buttons.HorizontalAlignment = HorizontalAlignment.Right;
             buttons.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(buttons, 1);
             head.Children.Add(buttons);
@@ -100,6 +101,16 @@ namespace PBZTrainer.Views
             var stack = Ui.Col(4, head, planText, progress);
             var panel = Ui.Panel(stack, new Thickness(16, 13, 16, 13));
             panel.Margin = new Thickness(0, 0, 0, 10);
+            // 卡片太窄时把按钮挪到文字下面：否则标题和说明会被挤成一列竖排字
+            panel.SizeChanged += (_, e) =>
+            {
+                bool stacked = e.NewSize.Width < 470;
+                Grid.SetColumn(buttons, stacked ? 0 : 1);
+                Grid.SetRow(buttons, stacked ? 1 : 0);
+                Grid.SetColumnSpan(buttons, stacked ? 2 : 1);
+                buttons.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                buttons.Margin = stacked ? new Thickness(0, 8, 0, 0) : new Thickness(0);
+            };
 
             _items.Add(new Item { Kind = kind, Title = title, Desc = desc, PlanText = planText, ProgressText = progress, Run = run, Stop = stop });
             return panel;

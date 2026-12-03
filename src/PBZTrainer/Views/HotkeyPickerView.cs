@@ -19,7 +19,7 @@ namespace PBZTrainer.Views
         private readonly Action<bool> _onCapture;
 
         private readonly TextBlock _panelValue = Ui.Text("", 13, "Text", true);
-        private readonly TextBlock _spawnValue = Ui.Sub("");
+        private readonly TextBlock _spawnValue = Ui.Sub("", 11.5, wrap: true);
         private readonly WrapPanel _picker = new() { Visibility = Visibility.Collapsed };
         private readonly Border _captureLayer = new()
         {
@@ -58,7 +58,7 @@ namespace PBZTrainer.Views
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var header = Ui.Col(2, Ui.Text("快捷键", 17, "Text", true),
-                Ui.Sub("唤出修改器、一键生成怪物都从这里设置；绑定后游戏内也生效。"));
+                Ui.Sub("唤出修改器、一键生成怪物都从这里设置；绑定后游戏内也生效。", 11.5, wrap: true));
             header.Margin = new Thickness(0, 0, 0, 12);
             Children.Add(header);
 
@@ -107,11 +107,11 @@ namespace PBZTrainer.Views
         private FrameworkElement BuildRow(string title, string hint, TextBlock value, Action onPick)
         {
             var grid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(200) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var left = Ui.Col(2, Ui.Text(title, 13, "Text", true), Ui.Sub(hint));
+            var left = Ui.Col(2, Ui.Text(title, 13, "Text", true), Ui.Sub(hint, 11.5, wrap: true));
             left.VerticalAlignment = VerticalAlignment.Center;
             grid.Children.Add(left);
 

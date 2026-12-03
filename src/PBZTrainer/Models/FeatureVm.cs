@@ -37,7 +37,15 @@ namespace PBZTrainer.Models
         public bool HasValue => Info.HasValue;
         public bool HasToggle => Info.HasToggle;
         public bool IsAction => Info.IsAction;
-        public string ActionText => Info.IsAction ? "应用" : "设置快捷键";
+
+        /// <summary>卡片右下角按钮文案：执行型显示「应用」，开关型显示已绑定的热键（没绑就是「设置快捷键」）。</summary>
+        public string CardActionText => IsAction
+            ? (HasHotkey ? "应用 · " + Hotkey : "应用")
+            : HotkeyText;
+
+        public string CardActionTip => IsAction
+            ? "立即执行一次"
+            : (HasHotkey ? "已绑定 " + Hotkey + "，点这里改绑或清除" : "为这项功能绑定全局热键（游戏内也生效）");
 
         public bool IsEnabled
         {

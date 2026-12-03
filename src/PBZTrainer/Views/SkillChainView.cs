@@ -22,8 +22,9 @@ namespace PBZTrainer.Views
         TextBox ISearchablePage.SearchBox => _search;
         private readonly ListView _catalog = new();
         private readonly ListView _chain = new();
-        private readonly TextBox _gap = Ui.Input("800", 72, 26);
+        private readonly TextBox _gap = Ui.Input("800", 72, 28);
         private readonly TextBox _log = Ui.LogBox(96);
+        private readonly TextBlock _empty = Ui.EmptyHint("");
         private readonly TextBlock _count = Ui.Sub("尚未读取技能目录");
         private readonly Button _run;
         private readonly Button _stop;
@@ -44,18 +45,18 @@ namespace PBZTrainer.Views
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Children.Add(Ui.Col(2, Ui.Text("技能连段", 17, "Text", true),
-                Ui.Sub("把招式排成队列依次释放：左侧选技能加入右侧队列，设好间隔后点「执行连段」。")));
+                Ui.Sub("把招式排成队列依次释放：左侧选技能加入右侧队列，设好间隔后点「执行连段」。", 11.5, wrap: true)));
 
             var right = Ui.Row(8);
             right.HorizontalAlignment = HorizontalAlignment.Right;
             right.Children.Add(_count);
-            _search.Margin = new Thickness(8, 0, 0, 0);
-            _search.Background = Ui.Brush("Chip");
-            right.Children.Add(_search);
+            var searchHost = Ui.SearchHost(_search, "搜索技能 / 来源");
+            searchHost.Margin = new Thickness(8, 0, 0, 0);
+            right.Children.Add(searchHost);
             var refresh = Ui.Button("刷新", () => _ = LoadAsync(), "AccentBtn", 28, 66, 11.5);
             refresh.Margin = new Thickness(8, 0, 0, 0);
             right.Children.Add(refresh);
-            Grid.SetColumn(right, 2);
+            Grid.SetColumn(right, 1);
             header.Children.Add(right);
             Children.Add(header);
 
@@ -67,12 +68,17 @@ namespace PBZTrainer.Views
             StyleList(_catalog);
             _catalog.MouseDoubleClick += (_, __) => AddSelected();
             var gv = new GridView();
-            gv.Columns.Add(new GridViewColumn { Header = "技能", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 260 });
+            var skillColumn = new GridViewColumn { Header = "技能", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 260 };
+            gv.Columns.Add(skillColumn);
             gv.Columns.Add(new GridViewColumn { Header = "来源", DisplayMemberBinding = new System.Windows.Data.Binding("Category"), Width = 200 });
+            Ui.FitNameColumn(_catalog, skillColumn, 200);
             _catalog.View = gv;
 
             var left = Ui.Panel(null, new Thickness(0));
-            left.Child = _catalog;
+            var leftHost = new Grid();
+            leftHost.Children.Add(_catalog);
+            leftHost.Children.Add(_empty);
+            left.Child = leftHost;
             left.Margin = new Thickness(0, 0, 10, 0);
             body.Children.Add(left);
 
@@ -83,8 +89,10 @@ namespace PBZTrainer.Views
             _chain.Height = 300;
             var gv2 = new GridView();
             gv2.Columns.Add(new GridViewColumn { Header = "#", DisplayMemberBinding = new System.Windows.Data.Binding("Index"), Width = 36 });
-            gv2.Columns.Add(new GridViewColumn { Header = "技能", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 185 });
+            var stepColumn = new GridViewColumn { Header = "技能", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 185 };
+            gv2.Columns.Add(stepColumn);
             gv2.Columns.Add(new GridViewColumn { Header = "状态", DisplayMemberBinding = new System.Windows.Data.Binding("Status"), Width = 66 });
+            Ui.FitNameColumn(_chain, stepColumn, 102);
             _chain.View = gv2;
             side.Children.Add(_chain);
 
@@ -181,13 +189,19 @@ namespace PBZTrainer.Views
         public async Task LoadAsync()
         {
             int version = ++_loadVersion;
-            if (!_bridge.IsConnected) { _count.Text = "请先连接游戏"; return; }
-            _count.Text = "正在读取技能目录…";
+            if (!_bridge.IsConnected)
+            {
+                Ui.SetCount(_count, "请先连接游戏", true);
+                _empty.Text = "请先连接游戏，再点「刷新」";
+                _empty.Visibility = Visibility.Visible;
+                return;
+            }
+            Ui.SetCount(_count, "正在读取技能目录…");
             try
             {
                 var r = await _bridge.CatalogAsync("player_skills");
                 if (version != _loadVersion) return;
-                if (!r.Flag("ok")) { _count.Text = r.Str("message") ?? "目录读取失败"; return; }
+                if (!r.Flag("ok")) { Ui.SetCount(_count, r.Str("message") ?? "目录读取失败", true); return; }
                 _all.Clear();
                 _availableIds.Clear();
                 if (r["items"] is JsonArray items)
@@ -211,7 +225,7 @@ namespace PBZTrainer.Views
                 ApplyFilter();
                 RefreshChain();
             }
-            catch (Exception ex) { if (version == _loadVersion) _count.Text = "读取失败：" + ex.Message; }
+            catch (Exception ex) { if (version == _loadVersion) Ui.SetCount(_count, "读取失败：" + ex.Message, true); }
         }
 
         private void ApplyFilter()
@@ -223,6 +237,8 @@ namespace PBZTrainer.Views
             _catalog.ItemsSource = null;
             _catalog.ItemsSource = rows;
             _count.Text = $"{rows.Count} / {_all.Count} 条";
+            _empty.Text = _all.Count == 0 ? "技能目录还是空的：连接游戏后点「刷新」" : "没有匹配的技能，试试其他关键词";
+            _empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void AddSelected()

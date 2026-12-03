@@ -11,6 +11,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using PBZTrainer.Models;
 using PBZTrainer.Services;
@@ -60,6 +61,7 @@ namespace PBZTrainer.Views
         public MainWindow()
         {
             InitializeComponent();
+            FitToWorkArea();
 
             _visible = new ListCollectionView(_all);
             _visible.LiveFilteringProperties.Add(nameof(FeatureVm.IsEnabled));
@@ -72,11 +74,28 @@ namespace PBZTrainer.Views
             _bridge.Changed += () => Dispatcher.BeginInvoke(new Action(RefreshStatus));
             _poll.Tick += async (_, __) => await PollAsync();
             _saveTimer.Tick += (_, __) => { _saveTimer.Stop(); SaveState(); };
-            _toastTimer.Tick += (_, __) => { _toastTimer.Stop(); Toast.BeginAnimation(OpacityProperty, null); Toast.Opacity = 0; };
+            _toastTimer.Tick += (_, __) =>
+            {
+                _toastTimer.Stop();
+                Toast.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(220)));
+            };
 
             Loaded += OnLoaded;
             Closing += OnClosing;
             PreviewKeyDown += OnPreviewKeyDown;
+        }
+
+        /// <summary>
+        /// 启动尺寸收敛到工作区：WPF 的 CenterScreen 会先按请求尺寸算居中位置、再把尺寸钳到工作区，
+        /// 请求尺寸比工作区大时窗口顶部（含唯一的拖动区）会跑到屏幕外。先在这里把尺寸和最小尺寸压进去。
+        /// </summary>
+        private void FitToWorkArea()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            MinWidth = Math.Min(MinWidth, Math.Max(480, wa.Width - 24));
+            MinHeight = Math.Min(MinHeight, Math.Max(360, wa.Height - 24));
+            Width = Math.Min(Width, Math.Max(MinWidth, wa.Width - 24));
+            Height = Math.Min(Height, Math.Max(MinHeight, wa.Height - 24));
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -570,6 +589,9 @@ namespace PBZTrainer.Views
             if (owner.Group != null) _navExpanded.Add(owner.Group);
             BuildNav();
             ApplyNavHighlight();
+            // 分组展开后导航可能超出可视区：等布局完成再把选中项滚进视野
+            if (_nav.TryGetValue(tag, out var entry))
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => entry.Button.BringIntoView()));
 
             if (IsFeatureTab(tag))
             {
@@ -591,7 +613,7 @@ namespace PBZTrainer.Views
                 PageHost.Content = GetView(tag);
                 PageHost.Visibility = Visibility.Visible;
                 if (tag == "hotkeys") _hotkeyView?.Refresh();
-                CountBadge.Text = NavModel.SelectMany(g => g.Items).First(i => i.Tag == tag).Label;
+                CountBadge.Text = $"{_all.Count} 项";
             }
             FooterShortcutHint.Text = ActiveSearchBox == null ? "拖标题移动窗口" : "Ctrl+F 搜索 · 拖标题移动窗口";
             ScheduleSave();
@@ -731,14 +753,13 @@ namespace PBZTrainer.Views
                     Title = "角色属性",
                     Subtitle = "直接改写角色属性数值（223 项）。填的是绝对值，不确定就先记下原值，改错可用存档回滚。",
                     LoadType = "attributes",
-                    StateHeader = "分类",
+                    ShowStateColumn = false,
                     ShowValue = true,
                     ValueLabel = "设为",
                     ValueDefault = "100",
                     PrimaryLabel = "写入数值",
                     Primary = (b, r, v) => b.AttributeSetAsync(r.Id, v),
-                    LocalRows = PBZTrainer.Models.AttributeCatalog.Rows,
-                    StateReader = n => ""
+                    LocalRows = PBZTrainer.Models.AttributeCatalog.Rows
                 }),
                 "chain" => new SkillChainView(_bridge),
                 "hotkeys" => MakeHotkeyView(),
@@ -1185,10 +1206,9 @@ namespace PBZTrainer.Views
 
         private void Header_MouseDown(object sender, MouseButtonEventArgs e)
         {
-            if (e.ChangedButton == MouseButton.Left && e.ButtonState == MouseButtonState.Pressed)
-            {
-                try { DragMove(); } catch { }
-            }
+            if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
+            if (e.ClickCount == 2) { ToggleMaximize(); return; }
+            try { DragMove(); } catch { }
         }
 
         private void Connect_Click(object sender, RoutedEventArgs e) => _ = AutoConnectAsync();
@@ -1196,10 +1216,46 @@ namespace PBZTrainer.Views
         private void Pin_Click(object sender, RoutedEventArgs e)
         {
             Topmost = !Topmost;
-            PinButton.Foreground = Topmost
-                ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#C0392B"))
-                : (Brush)FindResource("SubText");
+            PinButton.Foreground = Topmost ? Ui.Brush("AccentText") : Ui.Brush("SubText");
+            PinButton.Background = Topmost ? Ui.Brush("Accent") : Brushes.Transparent;
             ShowToast(Topmost ? "窗口已置顶" : "已取消窗口置顶");
+        }
+
+        private void Max_Click(object sender, RoutedEventArgs e) => ToggleMaximize();
+
+        private bool _maximized;
+        private Rect _restore = Rect.Empty;
+
+        /// <summary>铺满工作区 / 还原。自绘窗口没有系统最大化（会盖住任务栏），这里手动做。</summary>
+        private void ToggleMaximize()
+        {
+            Rect wa = SystemParameters.WorkArea;
+            if (!_maximized)
+            {
+                _restore = double.IsNaN(Left) || double.IsNaN(Top) || Width <= 0 || Height <= 0
+                    ? new Rect(wa.Left + Math.Max(0, (wa.Width - 1200) / 2), wa.Top + Math.Max(0, (wa.Height - 900) / 2), 1200, 900)
+                    : new Rect(Left, Top, Width, Height);
+                _maximized = true;
+                ResizeMode = ResizeMode.NoResize;
+                Left = wa.Left; Top = wa.Top; Width = wa.Width; Height = wa.Height;
+            }
+            else
+            {
+                _maximized = false;
+                ResizeMode = ResizeMode.CanResizeWithGrip;
+                Left = _restore.Left; Top = _restore.Top; Width = _restore.Width; Height = _restore.Height;
+            }
+            ApplyChrome();
+            MaxButton.Foreground = _maximized ? Ui.Brush("Accent") : Ui.Brush("SubText");
+        }
+
+        private void ApplyChrome()
+        {
+            Thickness margin = _maximized ? new Thickness(0) : new Thickness(16);
+            CornerRadius radius = _maximized ? new CornerRadius(0) : new CornerRadius(12);
+            Shell.Margin = margin; Shell.CornerRadius = radius;
+            Shadow.Margin = margin; Shadow.CornerRadius = radius;
+            AuthorStrip.CornerRadius = _maximized ? new CornerRadius(0) : new CornerRadius(12, 12, 0, 0);
         }
 
         private void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -1224,7 +1280,7 @@ namespace PBZTrainer.Views
         private void ShowToast(string text, double seconds = 2.4)
         {
             ToastText.Text = text;
-            Toast.Opacity = 1;
+            Toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
             _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
             _toastTimer.Stop();
             _toastTimer.Start();

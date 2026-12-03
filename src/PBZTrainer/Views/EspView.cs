@@ -22,8 +22,11 @@ namespace PBZTrainer.Views
         private readonly Button _applySettings;
         private readonly Dictionary<string, ToggleButton> _flags = new();
         private readonly Dictionary<string, TextBox> _numbers = new();
+        private readonly Dictionary<string, int> _choices = new();
         private bool _busy;
         private bool _syncing;
+        private Action _sync;
+        private bool _hooked;
 
         private static readonly (string Key, string Label)[] FlagDefs =
         {
@@ -34,8 +37,15 @@ namespace PBZTrainer.Views
 
         private static readonly (string Key, string Label, string Def)[] NumberDefs =
         {
-            ("distance", "距离（米）", "300"), ("limit", "数量上限", "80"), ("font", "字号", "16"),
-            ("thickness", "线宽", "1.5"), ("opacity", "不透明度", "1"), ("color", "配色", "1"), ("boxstyle", "框样式", "0")
+            ("distance", "距离（米）", "300"), ("limit", "数量上限", "80"),
+            ("font", "字号", "16"), ("thickness", "线宽", "1.5"), ("opacity", "不透明度", "1")
+        };
+
+        /// <summary>外观类参数：值是索引，用单选 chip 选，比让人猜数字直观。</summary>
+        private static readonly (string Key, string Label, string[] Options, int Def)[] ChoiceDefs =
+        {
+            ("color", "配色", new[] { "朱砂红", "按目标类别", "青玉", "琥珀" }, 1),
+            ("boxstyle", "框样式", new[] { "直角框", "圆角框", "四角标记" }, 0)
         };
 
         public EspView(BridgeClient bridge, OverlayService overlay)
@@ -50,7 +60,7 @@ namespace PBZTrainer.Views
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Children.Add(Ui.Col(2, Ui.Text("透视（ESP）", 17, "Text", true),
-                Ui.Sub("按类型勾选目标，开启后在游戏画面上直接画框/标签；关闭本页不会停止，需在上方开关关闭。")));
+                Ui.Sub("按类型勾选目标，开启后在游戏画面上直接画框/标签；关闭本页不会停止，需在上方开关关闭。", 11.5, wrap: true)));
 
             _enable = new ToggleButton { Style = Ui.Style("Switch") };
             _enable.Checked += (_, __) => _ = ToggleAsync(true);
@@ -89,7 +99,7 @@ namespace PBZTrainer.Views
             var grid = new UniformGrid { Columns = 2 };
             foreach (var (key, label, def) in NumberDefs)
             {
-                var box = Ui.Input(def, 88, 26);
+                var box = Ui.Input(def, 88, 28);
                 _numbers[key] = box;
                 var cell = Ui.Col(2, Ui.Sub(label), box);
                 cell.Margin = new Thickness(0, 0, 8, 8);
@@ -97,6 +107,29 @@ namespace PBZTrainer.Views
             }
             form.Children.Add(Ui.Sub("参数"));
             form.Children.Add(grid);
+
+            form.Children.Add(new Border { Height = 4 });
+            form.Children.Add(Ui.Sub("外观"));
+            foreach (var (key, label, options, def) in ChoiceDefs)
+            {
+                var row = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+                var chips = new List<ToggleButton>();
+                _choices[key] = def;
+                for (int i = 0; i < options.Length; i++)
+                {
+                    int index = i;
+                    var chip = Ui.Chip(options[i], i == def, null, 11.5);
+                    chip.Margin = new Thickness(0, 0, 6, 6);
+                    chips.Add(chip);
+                    row.Children.Add(chip);
+                    chip.Click += (_, __) =>
+                    {
+                        _choices[key] = index;
+                        foreach (var c in chips) c.IsChecked = ReferenceEquals(c, chip);
+                    };
+                }
+                form.Children.Add(Ui.Col(2, Ui.Sub(label), row));
+            }
             _applySettings = Ui.Button("应用设置", () => _ = ToggleAsync(true, applyingSettings: true),
                 "AccentBtn", 28, 92, 11.5);
             form.Children.Add(Ui.Row(8, _applySettings,
@@ -120,8 +153,10 @@ namespace PBZTrainer.Views
             Grid.SetRow(body, 1);
             Children.Add(body);
 
-            _overlay.Changed += () => Dispatcher.BeginInvoke(new Action(Sync));
-            Loaded += (_, __) => Sync();
+            // 订阅跟着页面的加载/卸载走：重连时主窗口会丢掉旧页面，不退订会越攒越多
+            _sync = () => Dispatcher.BeginInvoke(new Action(Sync));
+            Loaded += (_, __) => { if (!_hooked) { _hooked = true; _overlay.Changed += _sync; } Sync(); };
+            Unloaded += (_, __) => { if (_hooked) { _hooked = false; _overlay.Changed -= _sync; } };
         }
 
         private void Sync()
@@ -152,6 +187,7 @@ namespace PBZTrainer.Views
                 else
                     s[key] = int.TryParse(text, out var i) ? i : int.Parse(def);
             }
+            foreach (var (key, _, _, _) in ChoiceDefs) s[key] = _choices[key];
             return s;
         }
 

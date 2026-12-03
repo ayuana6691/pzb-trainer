@@ -19,6 +19,8 @@ namespace PBZTrainer.Views
         private readonly ToggleButton _click;
         private bool _busy;
         private bool _syncing;
+        private Action _sync;
+        private bool _hooked;
 
         public MinimapView(BridgeClient bridge, OverlayService overlay)
         {
@@ -32,7 +34,7 @@ namespace PBZTrainer.Views
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             header.Children.Add(Ui.Col(2, Ui.Text("小地图", 17, "Text", true),
-                Ui.Sub("开启后在游戏画面右上角浮出一张小地图：中心是你，箭头为朝向，周围是铃铛、收集点与敌人。")));
+                Ui.Sub("开启后在游戏画面右上角浮出一张小地图：中心是你，箭头为朝向，周围是铃铛、收集点与敌人。", 11.5, wrap: true)));
 
             _enable = new ToggleButton { Style = Ui.Style("Switch") };
             _enable.Checked += (_, __) => _ = ToggleAsync(true);
@@ -62,7 +64,7 @@ namespace PBZTrainer.Views
             legend.Children.Add(LegendRow("●", "#E04B3A", "敌人（贴边半透明表示在范围外）"));
             legend.Children.Add(new Border { Height = 12 });
             legend.Children.Add(Ui.Sub("说明：小地图悬浮在游戏画面上，默认不挡鼠标；打开「点击标记可传送」后可以直接在小地图上点铃铛传送。" +
-                                       "切换页签不会关掉它，需要在上方开关关闭。"));
+                                       "切换页签不会关掉它，需要在上方开关关闭。", 11.5, wrap: true));
 
             var left = Ui.Panel(new ScrollViewer
             {
@@ -82,8 +84,10 @@ namespace PBZTrainer.Views
             Grid.SetRow(body, 1);
             Children.Add(body);
 
-            _overlay.Changed += () => Dispatcher.BeginInvoke(new Action(Sync));
-            Loaded += (_, __) => Sync();
+            // 订阅跟着页面的加载/卸载走：重连时主窗口会丢掉旧页面，不退订会越攒越多
+            _sync = () => Dispatcher.BeginInvoke(new Action(Sync));
+            Loaded += (_, __) => { if (!_hooked) { _hooked = true; _overlay.Changed += _sync; } Sync(); };
+            Unloaded += (_, __) => { if (_hooked) { _hooked = false; _overlay.Changed -= _sync; } };
         }
 
         private UIElement LegendRow(string dot, string color, string text)

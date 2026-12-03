@@ -245,6 +245,7 @@ namespace PBZTrainer.Views
                     _esp = new EspOverlayWindow();
                     _esp.Show();
                 }
+                _esp.ApplySettings(settings);
                 _espTimer.Start();
                 EspStatus = "透视已开启";
                 await TickEspAsync();

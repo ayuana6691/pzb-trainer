@@ -32,6 +32,8 @@ namespace PBZTrainer.Views
         private const uint SWP_SHOWWINDOW = 0x0040;
 
         private bool _clickThrough = true;
+        private double _dpiScaleX = 1, _dpiScaleY = 1;
+        private int _lastX = int.MinValue, _lastY, _lastW, _lastH;
 
         protected OverlayBase()
         {
@@ -50,7 +52,7 @@ namespace PBZTrainer.Views
         public bool ClickThrough
         {
             get => _clickThrough;
-            set { _clickThrough = value; ApplyClickThrough(); }
+            set { if (_clickThrough == value) return; _clickThrough = value; ApplyClickThrough(); }
         }
 
         private void ApplyClickThrough()
@@ -75,7 +77,12 @@ namespace PBZTrainer.Views
 
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd == IntPtr.Zero) return;
-            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            // 位置没变就不重复调 SetWindowPos（每 150~350ms 一次，省掉无意义的窗口消息）
+            if (x != _lastX || y != _lastY || w != _lastW || h != _lastH)
+            {
+                _lastX = x; _lastY = y; _lastW = w; _lastH = h;
+                SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
 
             // 自己窗口在前台时先藏起来，别挡住修改器界面
             var fg = GetForegroundWindow();
@@ -84,11 +91,16 @@ namespace PBZTrainer.Views
             if (ownFront && IsVisible) Hide();
             else if (!ownFront && !IsVisible) Show();
 
-            var dpi = VisualTreeHelper.GetDpi(this);
             Root.Width = w;
             Root.Height = h;
-            Root.RenderTransform = new ScaleTransform(1.0 / dpi.DpiScaleX, 1.0 / dpi.DpiScaleY);
-            Root.RenderTransformOrigin = new Point(0, 0);
+            var dpi = VisualTreeHelper.GetDpi(this);
+            if (Math.Abs(dpi.DpiScaleX - _dpiScaleX) > 0.001 || Math.Abs(dpi.DpiScaleY - _dpiScaleY) > 0.001)
+            {
+                _dpiScaleX = dpi.DpiScaleX;
+                _dpiScaleY = dpi.DpiScaleY;
+                Root.RenderTransform = new ScaleTransform(1.0 / _dpiScaleX, 1.0 / _dpiScaleY);
+                Root.RenderTransformOrigin = new Point(0, 0);
+            }
         }
     }
 
@@ -104,6 +116,30 @@ namespace PBZTrainer.Views
         private readonly TextBlock _title = new();
         private readonly TextBlock _hint = new();
         private readonly List<(MinimapMark mark, Point pt)> _hit = new();
+        private readonly TextBlock _signature = new()
+        {
+            Text = "KuugaOOO",
+            FontSize = 9.5,
+            Foreground = new SolidColorBrush(Color.FromArgb(0x66, 0xC0, 0x39, 0x2B)),
+            IsHitTestVisible = false
+        };
+
+        // 每帧重建图元时用同一批画刷，省掉每 350ms 一批 SolidColorBrush 分配
+        private static readonly SolidColorBrush RingBrush = Freeze(Color.FromArgb(0x40, 0x8C, 0x83, 0x90));
+        private static readonly SolidColorBrush CollectedBrush = Freeze(Color.FromArgb(0x99, 0x8C, 0x83, 0x90));
+        private static readonly SolidColorBrush EnemyBrush = Freeze(Color.FromRgb(0xE0, 0x4B, 0x3A));
+        private static readonly SolidColorBrush BellBrush = Freeze(Color.FromRgb(0xE0, 0xB0, 0x4C));
+        private static readonly SolidColorBrush ChallengeBrush = Freeze(Color.FromRgb(0xC2, 0x56, 0xF0));
+        private static readonly SolidColorBrush FlowerBrush = Freeze(Color.FromRgb(0x57, 0xC7, 0xB4));
+        private static readonly SolidColorBrush PlayerBrush = Freeze(Color.FromRgb(0xC0, 0x39, 0x2B));
+        private static readonly SolidColorBrush PlayerStroke = Freeze(Color.FromRgb(0xFF, 0xF4, 0xF0));
+
+        private static SolidColorBrush Freeze(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
 
         public event Action<string, double, double> TravelRequested;
         public bool ClickEnabled { get; set; }
@@ -179,7 +215,7 @@ namespace PBZTrainer.Views
                 var ring = new Ellipse
                 {
                     Width = radius * 2 * i / 2, Height = radius * 2 * i / 2,
-                    Stroke = new SolidColorBrush(Color.FromArgb(0x40, 0x8C, 0x83, 0x90)),
+                    Stroke = RingBrush,
                     StrokeThickness = 1
                 };
                 Canvas.SetLeft(ring, cx - radius * i / 2);
@@ -222,8 +258,8 @@ namespace PBZTrainer.Views
             var arrow = new Polygon
             {
                 Points = new PointCollection { new Point(0, -10), new Point(7, 7), new Point(0, 3.5), new Point(-7, 7) },
-                Fill = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B)),
-                Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0xF4, 0xF0)),
+                Fill = PlayerBrush,
+                Stroke = PlayerStroke,
                 StrokeThickness = 1.2
             };
             Canvas.SetLeft(arrow, cx);
@@ -232,30 +268,22 @@ namespace PBZTrainer.Views
             arrow.RenderTransform = new RotateTransform(heading * 180 / Math.PI + 90);
             _map.Children.Add(arrow);
 
-            var mark = new TextBlock
-            {
-                Text = "KuugaOOO",
-                FontSize = 9.5,
-                Foreground = new SolidColorBrush(Color.FromArgb(0x66, 0xC0, 0x39, 0x2B)),
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(mark, 10);
-            Canvas.SetTop(mark, Size - 20);
-            _map.Children.Add(mark);
-
-
+            // 署名放右下角：左下角是提示文字，叠在一起会互相压住
+            Canvas.SetLeft(_signature, Size - 62);
+            Canvas.SetTop(_signature, Size - 20);
+            _map.Children.Add(_signature);
         }
 
         private static Brush MarkBrush(MinimapMark m)
         {
-            if (m.Collected) return new SolidColorBrush(Color.FromArgb(0x99, 0x8C, 0x83, 0x90));
+            if (m.Collected) return CollectedBrush;
             return m.Category switch
             {
-                "enemies" => new SolidColorBrush(Color.FromRgb(0xE0, 0x4B, 0x3A)),
-                "bells" => new SolidColorBrush(Color.FromRgb(0xE0, 0xB0, 0x4C)),
-                "challenges" => new SolidColorBrush(Color.FromRgb(0xC2, 0x56, 0xF0)),
-                "flowers" => new SolidColorBrush(Color.FromRgb(0x57, 0xC7, 0xB4)),
-                _ => new SolidColorBrush(Color.FromRgb(0x57, 0xC7, 0xB4))
+                "enemies" => EnemyBrush,
+                "bells" => BellBrush,
+                "challenges" => ChallengeBrush,
+                "flowers" => FlowerBrush,
+                _ => FlowerBrush
             };
         }
     }
@@ -266,6 +294,7 @@ namespace PBZTrainer.Views
         private sealed class Visual
         {
             public FrameworkElement Shape;
+            public Line[] Corners;          // 框样式 2：四角标记
             public TextBlock Label;
             public double X, Y, W, H;      // 当前显示位置
             public double TX, TY, TW, TH;  // 目标位置
@@ -277,6 +306,32 @@ namespace PBZTrainer.Views
         private readonly TextBlock _watermark = new();
         private readonly Dictionary<string, Visual> _visuals = new();
         private bool _hooked;
+
+        // 外观参数：由透视页设置。桥接只给坐标和标签，画法在这里
+        private double _fontSize = 15;
+        private double _thickness = 2.2;
+        private double _opacity = 1;
+        private int _palette = 1;
+        private int _boxStyle = 0;
+
+        private static readonly SolidColorBrush LabelBackground = FreezeColor(Color.FromArgb(0xB4, 0x00, 0x00, 0x00));
+        private static readonly SolidColorBrush PaletteRed = FreezeColor(Color.FromRgb(0xE0, 0x4B, 0x3A));
+        private static readonly SolidColorBrush PaletteJade = FreezeColor(Color.FromRgb(0x57, 0xC7, 0xB4));
+        private static readonly SolidColorBrush PaletteAmber = FreezeColor(Color.FromRgb(0xE0, 0xB0, 0x4C));
+        private static readonly SolidColorBrush CatEnemy = PaletteRed;
+        private static readonly SolidColorBrush CatBoss = FreezeColor(Color.FromRgb(0xFF, 0x6B, 0x35));
+        private static readonly SolidColorBrush CatNpc = FreezeColor(Color.FromRgb(0x5A, 0xA9, 0xF0));
+        private static readonly SolidColorBrush CatChest = PaletteAmber;
+        private static readonly SolidColorBrush CatPickup = PaletteJade;
+        private static readonly SolidColorBrush CatInteract = FreezeColor(Color.FromRgb(0x9C, 0x7C, 0xF0));
+        private static readonly SolidColorBrush CatDefault = FreezeColor(Color.FromRgb(0xC0, 0x39, 0x2B));
+
+        private static SolidColorBrush FreezeColor(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
 
         public EspOverlayWindow()
         {
@@ -301,6 +356,27 @@ namespace PBZTrainer.Views
                 CompositionTarget.Rendering += OnFrame;
             };
             Closed += (_, __) => CompositionTarget.Rendering -= OnFrame;
+        }
+
+        /// <summary>套用透视页的外观设置；样式变了就清掉现有图元，下一帧按新样式重建。</summary>
+        public void ApplySettings(System.Text.Json.Nodes.JsonObject settings)
+        {
+            if (settings == null) return;
+            _fontSize = Math.Clamp(settings["font"].Num(16), 9, 40);
+            _thickness = Math.Clamp(settings["thickness"].Num(1.5), 0.5, 6);
+            _opacity = Math.Clamp(settings["opacity"].Num(1), 0.1, 1);
+            _palette = (int)settings["color"].Num(1);
+            _boxStyle = (int)settings["boxstyle"].Num(0);
+
+            foreach (var v in _visuals.Values) Remove(v);
+            _visuals.Clear();
+        }
+
+        private void Remove(Visual v)
+        {
+            if (v.Shape != null) _canvas.Children.Remove(v.Shape);
+            if (v.Corners != null) foreach (var line in v.Corners) _canvas.Children.Remove(line);
+            if (v.Label != null) _canvas.Children.Remove(v.Label);
         }
 
         public void Render(List<EspBox> boxes, int pid)
@@ -330,13 +406,13 @@ namespace PBZTrainer.Views
             var stale = _visuals.Where(kv => now - kv.Value.LastSeen > 1200).Select(kv => kv.Key).ToList();
             foreach (var key in stale)
             {
-                var v = _visuals[key];
-                if (v.Shape != null) _canvas.Children.Remove(v.Shape);
-                if (v.Label != null) _canvas.Children.Remove(v.Label);
+                Remove(_visuals[key]);
                 _visuals.Remove(key);
             }
 
-            _watermark.Text = _visuals.Count > 0 ? $"ESP · {_visuals.Count} 个目标 · KuugaOOO" : "ESP 已开启 · 视野内暂无目标 · KuugaOOO";
+            // 每 150ms 一次：文本没变就不重新排版
+            string stamp = _visuals.Count > 0 ? $"ESP · {_visuals.Count} 个目标 · KuugaOOO" : "ESP 已开启 · 视野内暂无目标 · KuugaOOO";
+            if (_watermark.Text != stamp) _watermark.Text = stamp;
         }
 
         private Visual Create(EspBox b)
@@ -352,32 +428,54 @@ namespace PBZTrainer.Views
                     Width = r * 2,
                     Height = r * 2,
                     Stroke = brush,
-                    StrokeThickness = 2.2,
-                    Fill = Brushes.Transparent
+                    StrokeThickness = _thickness,
+                    Fill = Brushes.Transparent,
+                    Opacity = _opacity
                 };
+                _canvas.Children.Add(v.Shape);
+            }
+            else if (_boxStyle == 2)
+            {
+                v.Corners = new Line[8];
+                for (int i = 0; i < v.Corners.Length; i++)
+                {
+                    v.Corners[i] = new Line
+                    {
+                        Stroke = brush,
+                        StrokeThickness = Math.Max(1.5, _thickness + 0.4),
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        Opacity = _opacity
+                    };
+                    _canvas.Children.Add(v.Corners[i]);
+                }
             }
             else
             {
                 v.Shape = new Rectangle
                 {
                     Stroke = brush,
-                    StrokeThickness = 2.2,
-                    Fill = Brushes.Transparent
+                    StrokeThickness = _thickness,
+                    Fill = Brushes.Transparent,
+                    Opacity = _opacity,
+                    RadiusX = _boxStyle == 1 ? 6 : 0,
+                    RadiusY = _boxStyle == 1 ? 6 : 0
                 };
+                _canvas.Children.Add(v.Shape);
             }
-            _canvas.Children.Add(v.Shape);
 
             if (!string.IsNullOrEmpty(b.Label))
             {
                 v.Label = new TextBlock
                 {
                     Text = b.Label,
-                    FontSize = 15,
+                    FontSize = _fontSize,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = brush,
-                    Background = new SolidColorBrush(Color.FromArgb(0xB4, 0x00, 0x00, 0x00)),
+                    Background = LabelBackground,
                     Padding = new Thickness(4, 1, 4, 1),
-                    IsHitTestVisible = false
+                    IsHitTestVisible = false,
+                    Opacity = _opacity
                 };
                 _canvas.Children.Add(v.Label);
             }
@@ -401,11 +499,29 @@ namespace PBZTrainer.Views
                 Canvas.SetLeft(v.Shape, v.X);
                 Canvas.SetTop(v.Shape, v.Y);
             }
+            if (v.Corners != null)
+            {
+                double len = Math.Clamp(Math.Min(v.W, v.H) * 0.3, 4, 22);
+                double x0 = v.X, y0 = v.Y, x1 = v.X + v.W, y1 = v.Y + v.H;
+                SetLine(v.Corners[0], x0, y0, x0 + len, y0);
+                SetLine(v.Corners[1], x0, y0, x0, y0 + len);
+                SetLine(v.Corners[2], x1, y0, x1 - len, y0);
+                SetLine(v.Corners[3], x1, y0, x1, y0 + len);
+                SetLine(v.Corners[4], x0, y1, x0 + len, y1);
+                SetLine(v.Corners[5], x0, y1, x0, y1 - len);
+                SetLine(v.Corners[6], x1, y1, x1 - len, y1);
+                SetLine(v.Corners[7], x1, y1, x1, y1 - len);
+            }
             if (v.Label != null)
             {
                 Canvas.SetLeft(v.Label, v.X);
-                Canvas.SetTop(v.Label, Math.Max(0, v.Y - 22));
+                Canvas.SetTop(v.Label, Math.Max(0, v.Y - _fontSize - 8));
             }
+        }
+
+        private static void SetLine(Line line, double x1, double y1, double x2, double y2)
+        {
+            line.X1 = x1; line.Y1 = y1; line.X2 = x2; line.Y2 = y2;
         }
 
         private void OnFrame(object sender, EventArgs e)
@@ -429,15 +545,24 @@ namespace PBZTrainer.Views
             }
         }
 
-        private static Brush ColorFor(string category) => category switch
+        /// <summary>配色：0 朱砂红 / 1 按目标类别（默认）/ 2 青玉 / 3 琥珀。</summary>
+        private Brush ColorFor(string category) => _palette switch
         {
-            "enemies" => new SolidColorBrush(Color.FromRgb(0xE0, 0x4B, 0x3A)),
-            "bosses" => new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x35)),
-            "npcs" => new SolidColorBrush(Color.FromRgb(0x5A, 0xA9, 0xF0)),
-            "chests" => new SolidColorBrush(Color.FromRgb(0xE0, 0xB0, 0x4C)),
-            "pickups" => new SolidColorBrush(Color.FromRgb(0x57, 0xC7, 0xB4)),
-            "interactables" => new SolidColorBrush(Color.FromRgb(0x9C, 0x7C, 0xF0)),
-            _ => new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B))
+            0 => PaletteRed,
+            2 => PaletteJade,
+            3 => PaletteAmber,
+            _ => CategoryColor(category)
+        };
+
+        private static Brush CategoryColor(string category) => category switch
+        {
+            "enemies" => CatEnemy,
+            "bosses" => CatBoss,
+            "npcs" => CatNpc,
+            "chests" => CatChest,
+            "pickups" => CatPickup,
+            "interactables" => CatInteract,
+            _ => CatDefault
         };
     }
 
