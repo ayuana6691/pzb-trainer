@@ -15,6 +15,8 @@
   或「没有内置运行模块」。
 - 跑程序：双击 exe，manifest 要求管理员；先开游戏进存档。`out\` 全被 gitignore，
   里面的构建残留不能当真相来源。
+- 排「连不上」：`tools\check-status.ps1` 一次打出训练器进程、游戏进程、`ChuwuPBZ*` 管道、
+  已释放运行模块的 SHA-256（与 `Data\PBZBridge.dll` 比对）和 crash.log 状态。
 
 ## 技术栈与关键文件
 
@@ -31,6 +33,10 @@
 - `Data/PBZBridge.dll` 是运行模块二进制（不是本项目源码），入库只为让 CI 和本地出同一个包；
   `pack.ps1` 会校验它的 SHA-256，替换它前先确认来源与哈希。
 - `Data/PBZCatalog.json` 是可选的中文名映射表，被 gitignore，仓库里没有。
+- `Views/CardGridPanel.cs` 功能卡片面板：按可用宽度自动 1~3 列、每行只取该行最高的那张卡片
+  （替掉了原来的 `UniformGrid`——它会让整页卡片等高，还会把少量卡片拉伸到填满视口）。
+- `Views/OverlayWindows.cs` 是画在游戏画面上的小地图 / 透视悬浮层：桥接只给坐标和标签，
+  字号、线宽、不透明度、配色、框样式都在这里执行。
 
 ## 约定
 
@@ -45,9 +51,13 @@
 `pack.ps1 -OutRoot out/ci -Version <tag>` → 直接建 Release（不上传 workflow artifact，
 只保留最新 3 个）。流程细节和刻意取舍见 [README.md 的「发版流程」一节](README.md)。
 
-## 当前状态（2026-11-18）
+## 当前状态（2026-12-03）
 
-- 最新 tag `v1.11.18`，Release 已发布：只有 `PBZTrainer-v1.11.18-win-x64.zip` 和 `SHA256SUMS.txt`。
+- 最新 tag `v1.11.19`，Release 由 Actions 发布：只有 `PBZTrainer-v1.11.19-win-x64.zip` 和 `SHA256SUMS.txt`。
+- `v1.11.19` 是界面一轮：卡片改用 `Views/CardGridPanel.cs`（自动 1~3 列、逐行等高）、
+  卡片按钮上直接显示已绑定的热键、启动尺寸按工作区收敛、新增「铺满工作区」、
+  列表页补空状态与搜索占位、ESP 的字号/线宽/不透明度/配色/框样式真正由悬浮层执行；
+  顺带修掉阴影包住整窗内容、悬浮层事件订阅泄漏等性能问题。
+- 包内「使用说明.txt」「首次使用.txt」首行从这一版起与 exe 版本一致
+  （`v1.11.17` / `v1.11.18` 的包里写的还是 v1.11.16）。
 - `v1.11.17` 的 Release 是界面预览包——当时 `PBZBridge.dll` 还没入库，CI 拿不到。
-- `v1.11.17` / `v1.11.18` 包内「使用说明.txt」首行写的是 v1.11.16；`main` 上已改正，
-  下次发版才会带上。
