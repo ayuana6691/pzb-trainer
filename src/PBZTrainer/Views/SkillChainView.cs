@@ -65,7 +65,7 @@ namespace PBZTrainer.Views
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(380) });
 
             // 左：技能目录
-            StyleList(_catalog);
+            Ui.StyleTable(_catalog, nameof(CatalogRow.Name));
             _catalog.MouseDoubleClick += (_, __) => AddSelected();
             var gv = new GridView();
             var skillColumn = new GridViewColumn { Header = "技能", DisplayMemberBinding = new System.Windows.Data.Binding("Name"), Width = 260 };
@@ -85,7 +85,7 @@ namespace PBZTrainer.Views
             // 右：队列
             var side = new StackPanel();
             side.Children.Add(Ui.Sub("连段队列（按顺序释放）"));
-            StyleList(_chain);
+            Ui.StyleTable(_chain, nameof(ChainStep.Name));
             _chain.Height = 300;
             var gv2 = new GridView();
             gv2.Columns.Add(new GridViewColumn { Header = "#", DisplayMemberBinding = new System.Windows.Data.Binding("Index"), Width = 36 });
@@ -142,24 +142,6 @@ namespace PBZTrainer.Views
 
             _search.TextChanged += (_, __) => ApplyFilter();
             Loaded += (_, __) => { if (_all.Count == 0) _ = LoadAsync(); };
-        }
-
-        private static void StyleList(ListView lv)
-        {
-            lv.Background = Ui.Brush("Card");
-            lv.Foreground = Ui.Brush("Text");
-            lv.BorderThickness = new Thickness(0);
-            lv.FontSize = 12;
-            lv.Margin = new Thickness(10, 8, 10, 10);
-            var hs = new Style(typeof(GridViewColumnHeader));
-            hs.Setters.Add(new Setter(Control.BackgroundProperty, Ui.Brush("Chip")));
-            hs.Setters.Add(new Setter(Control.ForegroundProperty, Ui.Brush("SubText")));
-            hs.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-            hs.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)));
-            hs.Setters.Add(new Setter(FrameworkElement.HeightProperty, 28.0));
-            lv.Resources[typeof(GridViewColumnHeader)] = hs;
-
-            lv.ItemContainerStyle = Ui.Style("GridViewRow");
         }
 
         private sealed class ChainStep

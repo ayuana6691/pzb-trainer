@@ -1,5 +1,7 @@
 using System;
+using System.IO;
 using System.Linq;
+using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -8,38 +10,39 @@ using PBZTrainer.Services;
 
 namespace PBZTrainer.Views
 {
-    /// <summary>小地图页：开关 + 图例 + 状态；真正的地图画在游戏画面右上角的悬浮层上。</summary>
+    /// <summary>小地图设置、截图校准和实时预览。</summary>
     public sealed class MinimapView : Grid
     {
-        private readonly BridgeClient _bridge;
         private readonly OverlayService _overlay;
         private readonly TextBlock _status = Ui.Sub("小地图未开启");
         private readonly TextBox _log = Ui.LogBox(80);
         private readonly ToggleButton _enable;
         private readonly ToggleButton _click;
-        private bool _busy;
+        private readonly MinimapSurface _preview = new() { IsHitTestVisible = false };
+        private readonly TextBlock _coverage = Ui.Sub("",wrap:true);
+        private readonly Button _import;
+        private readonly ToggleButton _art;
+        private bool _busy, _importing;
         private bool _syncing;
         private Action _sync;
         private bool _hooked;
 
-        public MinimapView(BridgeClient bridge, OverlayService overlay)
+        public MinimapView(OverlayService overlay)
         {
-            _bridge = bridge;
             _overlay = overlay;
-            Margin = new Thickness(22, 4, 22, 0);
+            Margin = new Thickness(20, 10, 20, 8);
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            header.Children.Add(Ui.Col(2, Ui.Text("小地图", 17, "Text", true),
-                Ui.Sub("开启后在游戏画面右上角浮出一张小地图：中心是你，箭头为朝向，周围是铃铛、收集点与敌人。", 11.5, wrap: true)));
+            header.Children.Add(Ui.Text("小地图", 19, "Text", true));
 
             _enable = new ToggleButton { Style = Ui.Style("Switch") };
             _enable.Checked += (_, __) => _ = ToggleAsync(true);
             _enable.Unchecked += (_, __) => _ = ToggleAsync(false);
-            _click = Ui.Chip("点击标记可传送", true, null, 11.5);
+            _click = Ui.Chip("点击标记可传送", _overlay.MapClicks, null, 11.5);
             _click.Click += (_, __) =>
             {
                 if (_overlay.MinimapEnabled) _ = ToggleAsync(true, applyingSettings: true);
@@ -53,32 +56,61 @@ namespace PBZTrainer.Views
 
             var body = new Grid();
             body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(340) });
-
-            var legend = new StackPanel();
-            legend.Children.Add(Ui.Sub("图例"));
-            legend.Children.Add(LegendRow("▲", "#C0392B", "你自己（箭头为朝向）"));
-            legend.Children.Add(LegendRow("●", "#E0B04C", "铃铛（已收集显示为灰色）"));
-            legend.Children.Add(LegendRow("●", "#57C7B4", "记忆之花 / 收集点"));
-            legend.Children.Add(LegendRow("●", "#C256F0", "挑战地点"));
-            legend.Children.Add(LegendRow("●", "#E04B3A", "敌人（贴边半透明表示在范围外）"));
-            legend.Children.Add(new Border { Height = 12 });
-            legend.Children.Add(Ui.Sub("说明：小地图悬浮在游戏画面上，默认不挡鼠标；打开「点击标记可传送」后可以直接在小地图上点铃铛传送。" +
-                                       "切换页签不会关掉它，需要在上方开关关闭。", 11.5, wrap: true));
-
-            var left = Ui.Panel(new ScrollViewer
-            {
-                Content = legend,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-            });
-            left.Margin = new Thickness(0, 0, 12, 0);
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.08, GridUnitType.Star) });
+            var preview = new DockPanel();
+            _status.TextWrapping = TextWrapping.Wrap;
+            _status.Margin = new Thickness(4,10,4,4);
+            DockPanel.SetDock(_status,Dock.Bottom);
+            preview.Children.Add(_status);
+            preview.Children.Add(new Viewbox { Child=_preview, StretchDirection=StretchDirection.DownOnly });
+            var left = Ui.Panel(preview,new Thickness(10));
+            left.Margin = new Thickness(0,0,12,0);
             body.Children.Add(left);
 
-            var side = Ui.Col(8,
-                Ui.Panel(Ui.Col(6, Ui.Sub("状态"), _status)),
-                Ui.Panel(Ui.Col(6, Ui.Sub("事件"), _log)));
-            Grid.SetColumn(side, 1);
+            _art = Ui.Chip("手绘底图",overlay.MapArtwork, on =>
+            {
+                overlay.MapArtwork = on;
+                overlay.RedrawMap();
+            });
+            var collected = Ui.Chip("显示已收集",overlay.MapCollected, on =>
+            {
+                overlay.MapCollected = on;
+                overlay.RedrawMap();
+            });
+            var zoom = new Slider { Minimum=.65, Maximum=3, Value=overlay.MapZoom, TickFrequency=.05,
+                IsSnapToTickEnabled=true, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(8,0,10,0) };
+            var percent = Ui.Text(zoom.Value.ToString("P0"),12,"Jade",true);
+            percent.Width = 48;
+            zoom.ValueChanged += (_,_) =>
+            {
+                percent.Text = zoom.Value.ToString("P0");
+                overlay.MapZoom = zoom.Value;
+                overlay.RedrawMap();
+            };
+            var zoomRow = new DockPanel();
+            var reset = Ui.Button("重置",()=>zoom.Value=1);
+            DockPanel.SetDock(reset,Dock.Right);
+            DockPanel.SetDock(percent,Dock.Right);
+            zoomRow.Children.Add(reset);
+            zoomRow.Children.Add(percent);
+            zoomRow.Children.Add(Ui.Sub("缩放"));
+            zoomRow.Children.Add(zoom);
+
+            _import = Ui.Button("导入游戏地图截图",async ()=>await ImportAsync(),"AccentBtn",32);
+            var mapControls = Ui.Panel(Ui.Col(10,Ui.Text("地图显示",15,"Text",true),Ui.Row(7,_art,collected),
+                zoomRow,_coverage,_import,
+                Ui.Sub("进入当前区域并开启小地图。打开游戏地图，移开十字光标，按 Ctrl+F11 截图。导入同一楼层的原图，至少保留三个分散的铃铛。",wrap:true),
+                Ui.Sub("可同时导入全景和局部图。无覆盖时自动使用雷达，关闭手绘底图也可切回。截图里的原有图标不会随游戏更新。",wrap:true)));
+            var legend = Ui.Panel(Ui.Col(6,
+                LegendRow("▲", "#ED6250", "玩家位置与朝向"),
+                LegendRow("●", "#DFB87A", "铃铛 · 灰色为已收集"),
+                LegendRow("●", "#53E0C1", "收集点"),
+                LegendRow("●", "#CD87FA", "挑战"),
+                LegendRow("●", "#F4523C", "敌人 · 远处目标显示在边缘"),
+                Ui.Sub("默认鼠标穿透。开启点击传送后，仅实时标记可点击。",wrap:true)));
+            var side = new ScrollViewer { Content=Ui.Col(10,mapControls,legend,_log),
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled, VerticalScrollBarVisibility=ScrollBarVisibility.Auto };
+            Grid.SetColumn(side,1);
             body.Children.Add(side);
 
             Grid.SetRow(body, 1);
@@ -88,6 +120,54 @@ namespace PBZTrainer.Views
             _sync = () => Dispatcher.BeginInvoke(new Action(Sync));
             Loaded += (_, __) => { if (!_hooked) { _hooked = true; _overlay.Changed += _sync; } Sync(); };
             Unloaded += (_, __) => { if (_hooked) { _hooked = false; _overlay.Changed -= _sync; } };
+        }
+
+        private async Task ImportAsync()
+        {
+            var scene = _overlay.Scene;
+            if (_importing || scene == null || !scene.Area.Valid) return;
+            var pick = new OpenFileDialog
+            {
+                Title = "选择" + scene.Area.Label + "的游戏地图截图",
+                Filter = "地图截图|*.png;*.jpg;*.jpeg",
+                Multiselect = true,
+                InitialDirectory = Directory.Exists(GamePhoto.Folder) ? GamePhoto.Folder : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
+            };
+            if (pick.ShowDialog(Window.GetWindow(this)) != true) return;
+            if (_overlay.Scene?.Area != scene.Area) { Ui.Log(_log,"区域已切换，请重新选择截图。"); return; }
+            var bells = scene.Marks.Where(m=>m.Category=="bells").Select(m=>new Point(m.U,m.V)).ToArray();
+            _importing = true;
+            _import.IsEnabled = false;
+            _import.Content = "正在校准…";
+            int added = 0;
+            try
+            {
+                foreach (var file in pick.FileNames)
+                {
+                    try
+                    {
+                        var fit = await Task.Run(()=>_overlay.Atlas.Import(file,scene.Area,bells));
+                        added++;
+                        Ui.Log(_log,$"{scene.Area.Label} · 已匹配 {fit.Matches} 个铃铛，误差 {fit.Error:F1} 像素");
+                    }
+                    catch (Exception ex)
+                    {
+                        string reason = ex is InvalidOperationException or InvalidDataException ? ex.Message : "无法读取截图或保存底图。";
+                        Ui.Log(_log,reason);
+                    }
+                }
+                if (added > 0)
+                {
+                    _overlay.Atlas.Reset();
+                    _art.IsChecked = _overlay.MapArtwork = true;
+                }
+            }
+            finally
+            {
+                _importing = false;
+                _import.Content = added > 0 ? $"已导入 {added} 张 · 继续导入" : "未匹配到地图 · 重试";
+                Sync();
+            }
         }
 
         private UIElement LegendRow(string dot, string color, string text)
@@ -108,6 +188,12 @@ namespace PBZTrainer.Views
         {
             if (_busy) return;
             _status.Text = _overlay.MinimapStatus;
+            var scene = _overlay.Scene;
+            _preview.Update(scene, scene == null ? "开启后显示实时预览" : scene.Painted ? "手绘地图" : "雷达");
+            _coverage.Text = scene == null ? "开启小地图后可导入当前区域的截图。" :
+                $"{scene.Area.Label} · 已载入 {scene.Sheets.Count} 张底图";
+            _import.IsEnabled = !_importing && scene?.Area.Valid == true;
+            if (_overlay.MinimapEnabled) _click.IsChecked = _overlay.MapClicks;
             if (_overlay.MinimapEnabled != (_enable.IsChecked == true))
                 SyncSwitch(_overlay.MinimapEnabled);
         }
@@ -128,11 +214,6 @@ namespace PBZTrainer.Views
             _status.Text = applyingSettings ? "正在应用…" : enabled ? "正在开启…" : "正在关闭…";
             try
             {
-                if (!_bridge.IsConnected)
-                {
-                    _status.Text = "请先连接游戏";
-                    return;
-                }
                 await _overlay.SetMinimapAsync(enabled, _click.IsChecked == true);
                 _status.Text = _overlay.MinimapStatus;
                 Ui.Log(_log, _overlay.MinimapStatus);
@@ -147,6 +228,7 @@ namespace PBZTrainer.Views
                 SyncSwitch(_overlay.MinimapEnabled);
                 SwitchFeedback.SetIsLoading(_enable, false);
                 _busy = false;
+                Sync();
                 _enable.IsEnabled = _click.IsEnabled = true;
             }
         }

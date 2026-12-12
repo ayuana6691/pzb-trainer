@@ -69,14 +69,19 @@ namespace PBZTrainer.Services
         public static string PipeName(int pid) => $@"\\.\pipe\ChuwuPBZ_v1_{pid}";
 
         /// <summary>用模块枚举判断组件是否已在游戏中（不触碰管道，避免打断服务端会话）。</summary>
-        public static bool BridgeIsLoaded(int pid)
+        public static bool BridgeIsLoaded(int pid) => BridgeIsLoaded(pid, out _);
+
+        public static bool BridgeIsLoaded(int pid, out string loadedPath)
         {
+            loadedPath = null;
             try
             {
                 using var p = Process.GetProcessById(pid);
                 foreach (ProcessModule m in p.Modules)
                 {
-                    if (string.Equals(m.ModuleName, BridgeFileName, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (!string.Equals(m.ModuleName, BridgeFileName, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { loadedPath = m.FileName; } catch { }
+                    return true;
                 }
                 return false;
             }

@@ -134,7 +134,7 @@ namespace PBZTrainer.Views
                     int total = (int)r["total"].Num();
                     var groups = r["groups"] as JsonObject;
                     string g = groups == null ? "" : string.Join(" · ", groups.Select(kv => $"{kv.Key} {kv.Value.Num():0}"));
-                    it.PlanText.Text = $"待处理 {total} 项" + (string.IsNullOrEmpty(g) ? "" : "　" + g);
+                    it.PlanText.Text = $"目录 {total} 项" + (string.IsNullOrEmpty(g) ? "" : "　" + g);
                 }
                 catch (Exception ex)
                 {

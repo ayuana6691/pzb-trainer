@@ -5,10 +5,8 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using PBZTrainer.Models;
@@ -58,6 +56,8 @@ namespace PBZTrainer.Views
 
             list.ItemsSource = rows;
             list.SelectedItem = selection;
+            if (selection != null) list.ScrollIntoView(selection);
+            else if (rows.Count > 0) list.ScrollIntoView(rows[0]);
         }
     }
 
@@ -72,7 +72,7 @@ namespace PBZTrainer.Views
         private readonly ListView _list = new();
         private readonly TextBox _search = Ui.Input("", 200);
         TextBox ISearchablePage.SearchBox => _search;
-        private readonly StackPanel _categoryBar = new() { Orientation = Orientation.Horizontal };
+        private readonly CatalogToolbar _toolbar;
         private readonly TextBlock _spawnHotkeyLabel = Ui.Sub("");
         private readonly WrapPanel _spawnHotkeyPicker = new() { Visibility = Visibility.Collapsed };
         private readonly WrapPanel _hotkeyButtons = new();
@@ -108,12 +108,10 @@ namespace PBZTrainer.Views
             VerticalAlignment = VerticalAlignment.Center
         };
         private bool _capturing;
-        private ScrollViewer _catScroll;
-        private string _categoryValue = "全部";
         private readonly TextBlock _count = Ui.Sub("尚未读取目录");
-        private readonly TextBlock _detailTitle = Ui.Text("选择左侧条目", 16, "Text", true);
+        private readonly TextBlock _detailTitle = Ui.Text("请选择一项", 16, "Text", true, true);
         private readonly TextBlock _detailMeta = Ui.Sub("");
-        private readonly TextBlock _owned = Ui.Text("", 12.5, "Jade");
+        private readonly TextBlock _owned = Ui.Text("", 12.5, "Jade", wrap:true);
         private readonly TextBox _desc = new()
         {
             IsReadOnly = true,
@@ -122,13 +120,12 @@ namespace PBZTrainer.Views
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Foreground = Ui.Brush("SubText"),
-            FontSize = 11.5,
+            FontSize = 12,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            Height = 84
+            MaxHeight = 92
         };
         private readonly TextBox _log = Ui.LogBox(104);
         private readonly TextBlock _empty = Ui.EmptyHint("");
-        private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal };
         private readonly TextBox _countBox = Ui.Input("1", 76);
         private readonly TextBox _distBox = Ui.Input("800", 76);
         private readonly ToggleButton _friendly = new() { Content = "友军", Style = Ui.Style("ChipStyle"), FontSize = 11.5, Padding = new Thickness(10, 4, 10, 4) };
@@ -139,7 +136,6 @@ namespace PBZTrainer.Views
         private readonly Button _assist;
         private readonly TextBlock _warn = Ui.Sub("");
         private readonly TextBlock _status2 = Ui.Sub("");
-        private Grid _catRow;
         private bool _assistOn;
         private readonly Button _restoreAll;
 
@@ -155,90 +151,29 @@ namespace PBZTrainer.Views
             _loadType = loadType;
 
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            Margin = new Thickness(22, 4, 22, 0);
+            Margin = new Thickness(20, 10, 20, 10);
+            _toolbar = new CatalogToolbar(title, subtitle, _count, _search, _list,
+                () => ApplyFilter(), () => _ = LoadAsync());
+            Children.Add(_toolbar);
 
-            // 标题行
-            var header = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var titleStack = Ui.Col(2, Ui.Text(title, 17, "Text", true), Ui.Sub(subtitle, 11.5, wrap: true));
-            titleStack.VerticalAlignment = VerticalAlignment.Center;
-            header.Children.Add(titleStack);
-
-            var right = Ui.Row(8);
-            right.HorizontalAlignment = HorizontalAlignment.Right;
-            right.Children.Add(_count);
-            var searchHost = Ui.SearchHost(_search, "搜索名称 / 分类 / 代号");
-            searchHost.Margin = new Thickness(8, 0, 0, 0);
-            right.Children.Add(searchHost);
-            var refresh = Ui.Button("刷新目录", () => _ = LoadAsync(), "AccentBtn", 28, 86, 11.5);
-            refresh.Margin = new Thickness(8, 0, 0, 0);
-            right.Children.Add(refresh);
-            Grid.SetColumn(right, 1);
-            header.Children.Add(right);
-            Children.Add(header);
-
-            _primary = Ui.Button(PrimaryLabel, () => _ = PrimaryAsync(), "AccentBtn", 30, 104, 12);
+            _primary = Ui.Button(PrimaryLabel, () => _ = PrimaryAsync(), "AccentBtn", 32, double.NaN, 12);
             _delete = Ui.Button("删除", () => _ = DeleteAsync(), "Ghost", 30, 76, 12);
             _record = Ui.Button("记录当前位置", () => _ = RecordAsync(), "Ghost", 30, 116, 12);
             _back = Ui.Button("传回记录点", () => _ = BackAsync(), "Ghost", 30, 108, 12);
             _assist = Ui.Button("开启助战预设", () => _ = AssistAsync(), "AccentBtn", 30, 116, 12);
             _restoreAll = Ui.Button("还原全部修改", () => _ = RestoreAllAsync(), "Ghost", 30, 112, 12);
 
-            // 分类栏：左右箭头 + 滚轮横向滚动（长分类列表不再「划不过去」）
-            _catScroll = new ScrollViewer
-            {
-                Content = _categoryBar,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _catScroll.PreviewMouseWheel += (_, e) =>
-            {
-                _catScroll.ScrollToHorizontalOffset(_catScroll.HorizontalOffset - e.Delta);
-                e.Handled = true;
-            };
-
-            var catPrev = Ui.Button("‹", () => ScrollCats(-260), "Ghost", 26, 26, 14);
-            catPrev.ToolTip = "向左滚动分类（也可直接滚鼠标滚轮）";
-            var catNext = Ui.Button("›", () => ScrollCats(260), "Ghost", 26, 26, 14);
-            catNext.ToolTip = "向右滚动分类（也可直接滚鼠标滚轮）";
-            AutomationProperties.SetName(catPrev, "向左滚动分类");
-            AutomationProperties.SetName(catNext, "向右滚动分类");
-            catPrev.VerticalAlignment = VerticalAlignment.Center;
-            catNext.VerticalAlignment = VerticalAlignment.Center;
-            catPrev.Padding = new Thickness(0);
-            catNext.Padding = new Thickness(0);
-            catPrev.Margin = new Thickness(0, 0, 6, 0);
-            catNext.Margin = new Thickness(6, 0, 0, 0);
-
-            _catRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
-            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            _catRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _catRow.Children.Add(catPrev);
-            Grid.SetColumn(_catScroll, 1);
-            _catRow.Children.Add(_catScroll);
-            Grid.SetColumn(catNext, 2);
-            _catRow.Children.Add(catNext);
-            Grid.SetRow(_catRow, 1);
-            _catRow.Visibility = Visibility.Collapsed;   // 读到目录后按需显示
-            Children.Add(_catRow);
-
             // 主体
             var body = new ListDetailGrid(BuildList(), BuildDetail(), preferredDetailWidth: 470);
             ShowDetail(null);
-            Grid.SetRow(body, 2);
+            Grid.SetRow(body, 1);
             Children.Add(body);
-
-            _search.TextChanged += (_, __) => ApplyFilter();
 
             // 自定义热键捕获遮罩：盖住整页，Esc 或点击取消
             _captureLayer.Child = _captureHint;
             Grid.SetRow(_captureLayer, 0);
-            Grid.SetRowSpan(_captureLayer, 3);
+            Grid.SetRowSpan(_captureLayer, 2);
             Grid.SetColumnSpan(_captureLayer, 2);
             Panel.SetZIndex(_captureLayer, 99);
             _captureLayer.PreviewKeyDown += OnCaptureKeyDown;
@@ -261,62 +196,18 @@ namespace PBZTrainer.Views
 
         private Border BuildList()
         {
-            var panel = Ui.Panel(null, new Thickness(0));
-            var gv = new GridView();
-            var nameColumn = new GridViewColumn { Header = "名称", DisplayMemberBinding = new Binding("Name"), Width = 210 };
-            gv.Columns.Add(nameColumn);
-            gv.Columns.Add(new GridViewColumn { Header = "分类", DisplayMemberBinding = new Binding("Category"), Width = 110 });
-            string head = _mode switch
-            {
-                CatalogMode.Inventory => "持有",
-                CatalogMode.Spawn => "可生成",
-                CatalogMode.Revive => "可复活",
-                CatalogMode.Travel => "状态",
-                _ => "状态"
-            };
-            gv.Columns.Add(new GridViewColumn
-            {
-                Header = head,
-                DisplayMemberBinding = new Binding("StateColumn"),
-                Width = 120
-            });
-            Ui.FitNameColumn(_list, nameColumn, 230);
-            _list.View = gv;
-            _list.Background = Ui.Brush("Card");
-            _list.Foreground = Ui.Brush("Text");
-            _list.BorderThickness = new Thickness(0);
-            _list.FontSize = 12;
-            _list.Margin = new Thickness(10, 8, 10, 10);
-            _list.Resources[SystemColors.HighlightBrushKey] = Ui.Brush("Accent");
-            _list.Resources[SystemColors.HighlightTextBrushKey] = Brushes.White;
-            _list.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = Ui.Brush("Accent");
-            _list.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = Brushes.White;
-            _list.Resources[SystemColors.WindowBrushKey] = Ui.Brush("Card");
-            _list.Resources[SystemColors.ControlBrushKey] = Ui.Brush("Card");
-            var hs = new Style(typeof(GridViewColumnHeader));
-            hs.Setters.Add(new Setter(Control.BackgroundProperty, Ui.Brush("Chip")));
-            hs.Setters.Add(new Setter(Control.ForegroundProperty, Ui.Brush("SubText")));
-            hs.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-            hs.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)));
-            hs.Setters.Add(new Setter(FrameworkElement.HeightProperty, 30.0));
-            _list.Resources[typeof(GridViewColumnHeader)] = hs;
-
-            _list.ItemContainerStyle = Ui.Style("GridViewRow");
-            _list.SelectionChanged += (_, __) => ShowDetail(_selected);
-            var listHost = new Grid();
-            listHost.Children.Add(_list);
-            listHost.Children.Add(_empty);
-            panel.Child = listHost;
-            return panel;
+            _list.SelectionChanged += (_, _) => ShowDetail(_selected);
+            return ListDetailGrid.BuildList(_list, _empty, true, _mode == CatalogMode.Inventory ? "持有" : "状态");
         }
 
         private Border BuildDetail()
         {
             var stack = new StackPanel();
-            stack.Children.Add(Ui.Row(8, _detailTitle));
+            stack.Children.Add(_detailTitle);
+            _detailMeta.Margin = new Thickness(0, 3, 0, 0);
             stack.Children.Add(_detailMeta);
-            stack.Children.Add(new Border { Height = 1, Background = Ui.Brush("Divider"), Margin = new Thickness(0, 8, 0, 8) });
-            stack.Children.Add(_desc);
+            _owned.Margin = new Thickness(0, 5, 0, 0);
+            stack.Children.Add(_owned);
 
             // 通用：参数行用 WrapPanel，窗口再窄也会换行而不是被裁掉
             var paramRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -340,10 +231,12 @@ namespace PBZTrainer.Views
             }
             if (paramRow.Children.Count > 0) stack.Children.Add(paramRow);
 
-            // 主操作：独占一行、拉满宽度，永远可见
+            // 先显示参数和操作，长说明与次要操作可在下方滚动查看。
             _primary.HorizontalAlignment = HorizontalAlignment.Stretch;
             _primary.Margin = new Thickness(0, 8, 0, 0);
             stack.Children.Add(_primary);
+            _desc.Margin = new Thickness(0, 10, 0, 0);
+            stack.Children.Add(_desc);
 
             // 次要操作：自动换行
             var extra = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -404,18 +297,7 @@ namespace PBZTrainer.Views
                 _status2.TextWrapping = TextWrapping.Wrap;
                 stack.Children.Add(_status2);
             }
-            stack.Children.Add(_owned);
-            stack.Children.Add(new Border { Height = 1, Background = Ui.Brush("Divider"), Margin = new Thickness(0, 10, 0, 8) });
-            stack.Children.Add(Ui.Sub("操作记录"));
-            stack.Children.Add(_log);
-
-            var panel = Ui.Panel(new ScrollViewer
-            {
-                Content = stack,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-            });
-            return panel;
+            return ListDetailGrid.BuildDetail(stack, _log, _list);
         }
 
         /// <summary>「标签 + 输入框」成对放进 WrapPanel，宽度不够时整对换行。</summary>
@@ -435,8 +317,8 @@ namespace PBZTrainer.Views
             if (!_bridge.IsConnected)
             {
                 Ui.SetCount(_count, "请先连接游戏", true);
-                _empty.Text = "请先连接游戏，再点「刷新目录」";
-                _empty.Visibility = Visibility.Visible;
+                _empty.Text = "请先连接游戏，再点「刷新」";
+                _empty.Visibility = _list.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
                 return;
             }
             Ui.SetCount(_count, "正在读取目录…");
@@ -487,7 +369,6 @@ namespace PBZTrainer.Views
                 }
 
                 if (_mode == CatalogMode.Spawn || _mode == CatalogMode.Revive) _ = SyncAssistStateAsync();
-                RebuildCategories();   // 生成/复活页需要「全部 · 普通敌人 · 首领」这类筛选
                 ApplyFilter(refreshed: true);
                 if (firstLoad && _list.Items.Count > 0)
                     _list.SelectedIndex = 0;
@@ -671,53 +552,25 @@ namespace PBZTrainer.Views
         }
 
 
-        private void ScrollCats(double delta)
-        {
-            if (_catScroll == null) return;
-            _catScroll.ScrollToHorizontalOffset(_catScroll.HorizontalOffset + delta);
-        }
-
-        private void RebuildCategories()
-        {
-            _categoryBar.Children.Clear();
-            var cats = new List<string> { "全部" };
-            cats.AddRange(_all.Select(x => x.Category).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().OrderBy(x => x));
-            if (!cats.Contains(_categoryValue)) _categoryValue = "全部";
-            foreach (var c in cats)
-            {
-                var btn = Ui.Chip(c, c == _categoryValue, on =>
-                {
-                    _categoryValue = c;
-                    foreach (var child in _categoryBar.Children.OfType<ToggleButton>())
-                        child.IsChecked = (string)child.Content == _categoryValue;
-                    ApplyFilter();
-                }, 11.5);
-                btn.VerticalAlignment = VerticalAlignment.Center;
-                if (c != _categoryValue) btn.IsChecked = false;
-                _categoryBar.Children.Add(btn);
-            }
-            // 只有「全部」时没有可滚的分类，箭头行整行收起来
-            _catRow.Visibility = cats.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        }
-
         private void ApplyFilter(bool refreshed = false)
         {
             string q = (_search.Text ?? "").Trim();
-            string cat = _categoryValue ?? "全部";
+            if (refreshed) _toolbar.SetCategories(_all);
+            string cat = _toolbar.Category;
             var terms = q.Split(new[] { ' ', '\u3000' }, StringSplitOptions.RemoveEmptyEntries);
 
             var rows = new List<CatalogRow>();
             if (terms.Length == 0)
             {
                 foreach (var r in _all)
-                    if (cat == "全部" || r.Category == cat) rows.Add(r);
+                    if (cat == null || r.Category == cat) rows.Add(r);
             }
             else
             {
                 var scored = new List<(CatalogRow Row, int Score)>();
                 foreach (var r in _all)
                 {
-                    if (cat != "全部" && r.Category != cat) continue;
+                    if (cat != null && r.Category != cat) continue;
                     int worst = 0;
                     bool ok = true;
                     foreach (var t in terms)
@@ -733,7 +586,7 @@ namespace PBZTrainer.Views
 
             CatalogSelection.BindRows(_list, rows, refreshed);
             Ui.SetCount(_count, rows.Count == _all.Count ? $"{rows.Count} 项" : $"{rows.Count} / {_all.Count} 项");
-            _empty.Text = _all.Count == 0 ? "目录还是空的：连接游戏并进入存档后点「刷新目录」" : "没有匹配的条目，试试其他关键词";
+            _empty.Text = _all.Count == 0 ? "进入存档后点「刷新」读取目录" : "没有匹配的条目，点「重置」查看全部";
             _empty.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -772,8 +625,10 @@ namespace PBZTrainer.Views
             RefreshHotkeyLabel();
             if (row == null)
             {
-                _detailTitle.Text = "选择左侧条目";
+                _detailTitle.Text = "请选择一项";
                 _detailMeta.Text = _desc.Text = _owned.Text = _warn.Text = "";
+                _detailMeta.ToolTip = null;
+                _owned.Visibility = Visibility.Collapsed;
                 _desc.Visibility = Visibility.Collapsed;
                 if (_mode == CatalogMode.Inventory) _countBox.Clear();
                 _spawnHotkeyPicker.Visibility = Visibility.Collapsed;
@@ -781,7 +636,8 @@ namespace PBZTrainer.Views
                 return;
             }
             _detailTitle.Text = row.Name;
-            _detailMeta.Text = $"{row.Category}  ·  {row.Id}";
+            _detailMeta.Text = string.IsNullOrWhiteSpace(row.Category) ? row.Id : $"{row.Category}  ·  {row.Id}";
+            _detailMeta.ToolTip = _detailMeta.Text;
             _desc.Text = string.IsNullOrWhiteSpace(row.Desc) ? "" : row.Desc;
             // 没有说明时把这块固定高度的空白收起来
             _desc.Visibility = string.IsNullOrWhiteSpace(_desc.Text) ? Visibility.Collapsed : Visibility.Visible;
@@ -796,7 +652,8 @@ namespace PBZTrainer.Views
             }
             else
             {
-                _owned.Text = row.Available ? "" : (string.IsNullOrEmpty(row.Reason) ? "暂不可操作" : row.Reason);
+                _owned.Text = row.Available ? (_mode == CatalogMode.Grant ? row.StateColumn : "")
+                    : (string.IsNullOrEmpty(row.Reason) ? "暂不可操作" : row.Reason);
                 if (_mode == CatalogMode.Spawn || _mode == CatalogMode.Revive)
                 {
                     _warn.Text = row.Category == "首领"
@@ -804,11 +661,13 @@ namespace PBZTrainer.Views
                         : "";
                 }
             }
+            _owned.Visibility = string.IsNullOrWhiteSpace(_owned.Text) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void UpdateRowActions()
         {
             var row = _selected;
+            _primary.Content = _running ? "处理中…" : PrimaryLabel;
             _primary.IsEnabled = !_running && row != null && (_mode == CatalogMode.Inventory ? row.Editable : row.Available);
             _delete.IsEnabled = !_running && row?.CanDelete == true;
             _hotkeyButtons.IsEnabled = row != null;

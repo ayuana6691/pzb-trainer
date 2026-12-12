@@ -43,8 +43,7 @@ namespace PBZTrainer.Services
         public int TargetPid { get; private set; }
         public bool IsConnected => State == BridgeState.Connected && _pipe != null && _pipe.IsConnected;
 
-        /// <summary>连接失败时追加给玩家的排查建议（不含失败原因本身）。</summary>
-        public const string ModHint = "如果游戏装了 mod，请先把 mod 关闭后再连接一次。";
+        private const string RestartHint = "请完全退出游戏和其他修改器，重开游戏后只启动当前版本。";
 
         /// <summary>上一次连接失败的建议；连接成功或主动断开后清空。</summary>
         public string FailureHint { get; private set; } = "";
@@ -95,7 +94,7 @@ namespace PBZTrainer.Services
                             (string.IsNullOrEmpty(detail) ? "" : "系统返回：" + detail + "。") +
                             "多为杀毒软件拦截，请把程序文件夹与 %LOCALAPPDATA%\\影之刃零修改器 加入白名单后重开。");
                     }
-                    log?.Invoke("准备运行模块：" + dll);
+                    log?.Invoke("正在准备运行模块");
                     long handle = await Task.Run(() => Injector.Inject(game.Pid, dll));
                     log?.Invoke("运行模块已加载 0x" + handle.ToString("X"));
                 }
@@ -114,12 +113,17 @@ namespace PBZTrainer.Services
                 for (int attempt = 0; attempt < 3 && hello == null; attempt++)
                 {
                     if (!await ConnectPipeAsync(game.Pid, 15000))
+                    {
+                        // 只有尚未连通时才探测占用。握手期间客户端自己的连接也会让管道显示忙。
+                        if (Native.PipeBusy(Injector.PipeName(game.Pid)))
+                            throw new InvalidOperationException("连接被占用，请关闭其他修改器窗口后重试");
                         throw new TimeoutException("游戏接口尚未就绪");
+                    }
                     try
                     {
                         hello = await RequestAsync(new JsonObject { ["command"] = "hello" });
                     }
-                    catch
+                    catch when (attempt < 2)
                     {
                         DisposePipe();
                         await Task.Delay(400);
@@ -127,16 +131,7 @@ namespace PBZTrainer.Services
                 }
                 if (hello == null) throw new TimeoutException("游戏接口尚未就绪");
 
-                if (hello == null || !IsTrue(hello["ok"]))
-                {
-                    throw new InvalidOperationException(Str(hello?["message"]) ?? "游戏未接受连接，请重新连接");
-                }
-                if (Int(hello["pid"]) != game.Pid) throw new InvalidOperationException("目标进程不匹配");
-                if (Int(hello["protocol"]) != Protocol) throw new InvalidOperationException("游戏接口版本不同，请重启游戏后再连接");
-                string buildId = Str(hello["buildId"]);
-                if (buildId != BuildId) throw new InvalidOperationException("游戏版本与本程序不匹配，请使用与该游戏版本对应的程序");
-                string gameId = Str(hello["gameId"]);
-                if (gameId != GameId) throw new InvalidOperationException("游戏版本与本程序不匹配，请使用与该游戏版本对应的程序");
+                ValidateHello(hello, game.Pid);
 
                 State = BridgeState.Connected;
                 FailureHint = "";
@@ -152,16 +147,22 @@ namespace PBZTrainer.Services
             catch (Exception ex)
             {
                 State = BridgeState.Error;
-                LastMessage = Native.PipeBusy(Injector.PipeName(game.Pid))
-                    ? "连接被占用：已有另一个修改器窗口连着，或上次异常退出留下了会话。先关掉其他窗口；仍不行就完全退出游戏再重开一次。"
-                    : Friendly(ex);
-                // mod 会改游戏文件或内存，容易导致注入失败、握手超时或版本不匹配；
-                // 「缺少组件」是本地文件问题，跟 mod 无关，不提示。
-                FailureHint = ex is FileNotFoundException ? "" : ModHint;
+                LastMessage = Injector.Sanitize(Friendly(ex));
+                FailureHint = ex is InvalidOperationException or TimeoutException ? RestartHint : "";
                 DisposePipe();
                 Raise();
                 return false;
             }
+        }
+
+        private static void ValidateHello(JsonObject hello, int pid)
+        {
+            if (!IsTrue(hello["ok"]))
+                throw new InvalidOperationException(Str(hello["message"]) ?? "游戏未接受连接，请重新连接");
+            if (Int(hello["pid"]) != pid) throw new InvalidOperationException("目标进程不匹配");
+            if (Int(hello["protocol"]) != Protocol) throw new InvalidOperationException("运行模块的通信协议不匹配");
+            if (Str(hello["buildId"]) != BuildId) throw new InvalidOperationException("游戏中加载的运行模块与修改器版本不匹配");
+            if (Str(hello["gameId"]) != GameId) throw new InvalidOperationException("运行模块返回的游戏标识不匹配");
         }
 
         private static string Friendly(Exception ex)
@@ -199,24 +200,23 @@ namespace PBZTrainer.Services
         {
             var caps = await RequestAsync(new JsonObject { ["command"] = "capabilities" });
             if (caps == null) return null;
+            FeatureStates.Clear();
             if (caps["features"] is JsonArray arr)
             {
-                FeatureStates.Clear();
                 foreach (var node in arr.OfType<JsonObject>())
                 {
                     string id = Str(node["id"]);
                     if (!string.IsNullOrEmpty(id)) FeatureStates[id] = node;
                 }
             }
-            Player = Str(caps["player"]) ?? Player;
+            Player = Str(caps["player"]) ?? "";
             World = Str(caps["world"]) ?? "";
             Scene = Str(caps["scene"]) ?? "";
             Ready = IsTrue(caps["ready"]);
             CatalogReady = IsTrue(caps["catalogReady"]);
-            if (caps["position"] is JsonArray pos)
-            {
-                Position = pos.Select(p => p == null ? 0.0 : (double)p).ToArray();
-            }
+            Position = caps["position"] is JsonArray pos && pos.Count >= 3
+                ? pos.Select(p => p == null ? double.NaN : (double)p).ToArray() : Array.Empty<double>();
+            if (!Position.All(double.IsFinite)) Position = Array.Empty<double>();
             LastMessage = Str(caps["message"]) ?? LastMessage;
             Raise();
             return caps;
@@ -247,7 +247,16 @@ namespace PBZTrainer.Services
         {
             foreach (var vm in items)
             {
-                if (!FeatureStates.TryGetValue(vm.Id, out var s)) continue;
+                if (!FeatureStates.TryGetValue(vm.Id, out var s))
+                {
+                    if (Ready)
+                    {
+                        vm.IsSupported = false;
+                        vm.IsEnabled = false;
+                        vm.Reason = "当前游戏未提供此功能";
+                    }
+                    continue;
+                }
                 vm.IsSupported = IsTrue(s["supported"]) || !s.ContainsKey("supported");
                 vm.ExtraNote = KnownLimited.TryGetValue(vm.Id, out var note) ? note : "";
                 vm.IsSuspended = IsTrue(s["suspended"]);
@@ -275,9 +284,9 @@ namespace PBZTrainer.Services
             {
                 ["command"] = "feature",
                 ["id"] = vm.Id,
-                ["enabled"] = enabled,
-                ["value"] = vm.NumericValue
+                ["enabled"] = enabled
             };
+            if (vm.HasValue) req["value"] = vm.NumericValue;
             // 自动恢复只提交一次，直接把拒绝结果呈现给用户。
             return restoring ? RequestOnceAsync(req, ct) : RequestAsync(req, ct);
         }
@@ -421,6 +430,10 @@ namespace PBZTrainer.Services
             FailureHint = "";
             if (State != BridgeState.GameMissing) State = BridgeState.Disconnected;
             Ready = false;
+            CatalogReady = false;
+            Player = World = Scene = "";
+            Position = Array.Empty<double>();
+            FeatureStates.Clear();
             LastMessage = "未连接";
             Raise();
         }

@@ -65,8 +65,15 @@ namespace PBZTrainer.Views
         }
 
         /// <summary>把窗口贴到游戏客户区；坐标按物理像素处理（内部用 1/dpi 缩放对齐）。</summary>
-        protected void PlaceOverGame(int pid, int offsetX = 0, int offsetY = 0, int width = 0, int height = 0, bool fromRight = false)
+        protected void PlaceOverGame(int pid, int offsetX = 0, int offsetY = 0, int width = 0, int height = 0,
+                                     bool fromRight = false, bool onlyGame = false)
         {
+            GetWindowThreadProcessId(GetForegroundWindow(), out uint fgPid);
+            if (onlyGame && fgPid != (uint)pid)
+            {
+                if (IsVisible) Hide();
+                return;
+            }
             var rect = GameWindow.ClientRect(pid);
             if (rect == null) return;
 
@@ -85,8 +92,6 @@ namespace PBZTrainer.Views
             }
 
             // 自己窗口在前台时先藏起来，别挡住修改器界面
-            var fg = GetForegroundWindow();
-            GetWindowThreadProcessId(fg, out uint fgPid);
             bool ownFront = fgPid == (uint)Environment.ProcessId;
             if (ownFront && IsVisible) Hide();
             else if (!ownFront && !IsVisible) Show();
@@ -104,187 +109,43 @@ namespace PBZTrainer.Views
         }
     }
 
-    /// <summary>小地图悬浮层：以玩家为中心的雷达式地图，可点击标记传送。</summary>
-    public sealed class MinimapOverlayWindow : OverlayBase
+    internal sealed class MinimapOverlayWindow : OverlayBase
     {
-        private const double Size = 300;
-        private const double Pad = 10;
-        private readonly BridgeClient _bridge;
-        private readonly Func<string> _stamp;
-        private readonly Func<double> _scale;
-        private readonly Canvas _map = new();
-        private readonly TextBlock _title = new();
-        private readonly TextBlock _hint = new();
-        private readonly List<(MinimapMark mark, Point pt)> _hit = new();
-        private readonly TextBlock _signature = new()
-        {
-            Text = "KuugaOOO",
-            FontSize = 9.5,
-            Foreground = new SolidColorBrush(Color.FromArgb(0x66, 0xC0, 0x39, 0x2B)),
-            IsHitTestVisible = false
-        };
-
-        // 每帧重建图元时用同一批画刷，省掉每 350ms 一批 SolidColorBrush 分配
-        private static readonly SolidColorBrush RingBrush = Freeze(Color.FromArgb(0x40, 0x8C, 0x83, 0x90));
-        private static readonly SolidColorBrush CollectedBrush = Freeze(Color.FromArgb(0x99, 0x8C, 0x83, 0x90));
-        private static readonly SolidColorBrush EnemyBrush = Freeze(Color.FromRgb(0xE0, 0x4B, 0x3A));
-        private static readonly SolidColorBrush BellBrush = Freeze(Color.FromRgb(0xE0, 0xB0, 0x4C));
-        private static readonly SolidColorBrush ChallengeBrush = Freeze(Color.FromRgb(0xC2, 0x56, 0xF0));
-        private static readonly SolidColorBrush FlowerBrush = Freeze(Color.FromRgb(0x57, 0xC7, 0xB4));
-        private static readonly SolidColorBrush PlayerBrush = Freeze(Color.FromRgb(0xC0, 0x39, 0x2B));
-        private static readonly SolidColorBrush PlayerStroke = Freeze(Color.FromRgb(0xFF, 0xF4, 0xF0));
-
-        private static SolidColorBrush Freeze(Color color)
-        {
-            var brush = new SolidColorBrush(color);
-            brush.Freeze();
-            return brush;
-        }
-
+        private readonly MinimapSurface _surface = new();
+        private MinimapScene _scene;
+        private string _hint;
+        private DateTime _hintUntil;
         public event Action<string, double, double> TravelRequested;
-        public bool ClickEnabled { get; set; }
 
-        public MinimapOverlayWindow(BridgeClient bridge, Func<string> stamp, Func<double> scale)
+        public MinimapOverlayWindow()
         {
-            _bridge = bridge;
-            _stamp = stamp;
-            _scale = scale;
-
-            var panel = new Border
+            Width = Height = MinimapSurface.Side;
+            Root.Children.Add(_surface);
+            _surface.MouseLeftButtonDown += (_, e) =>
             {
-                Width = Size, Height = Size,
-                CornerRadius = new CornerRadius(14),
-                Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x0B, 0x0B, 0x0E)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0xC0, 0x39, 0x2B)),
-                BorderThickness = new Thickness(1),
-                ClipToBounds = true
+                if (ClickThrough || _scene == null) return;
+                var hit = _surface.Hit(e.GetPosition(_surface));
+                if (hit == null) { SetHint("请点击实时标记"); return; }
+                SetHint("正在传送 · " + hit.Title);
+                TravelRequested?.Invoke(hit.Id,hit.U,hit.V);
             };
-            var grid = new Grid();
-            grid.Children.Add(_map);
-            _title.FontSize = 15;
-            _title.Foreground = new SolidColorBrush(Color.FromRgb(0xED, 0xE7, 0xE0));
-            _title.Margin = new Thickness(12, 8, 12, 0);
-            _title.VerticalAlignment = VerticalAlignment.Top;
-            _hint.FontSize = 12.5;
-            _hint.Foreground = new SolidColorBrush(Color.FromArgb(0xB0, 0x8C, 0x83, 0x90));
-            _hint.Margin = new Thickness(12, 0, 12, 8);
-            _hint.VerticalAlignment = VerticalAlignment.Bottom;
-            _hint.Text = "点击标记可传送";
-            grid.Children.Add(_title);
-            grid.Children.Add(_hint);
-            panel.Child = grid;
-            Root.Children.Add(panel);
-
-            _map.MouseLeftButtonDown += (_, e) => OnClick(e.GetPosition(_map));
-            Loaded += (_, __) => PlaceOverGame(_bridge.TargetPid, 24, 84, (int)Size, (int)Size, true);
         }
 
-        private void OnClick(Point p)
+        public void SetHint(string text)
         {
-            if (ClickThrough)
-            {
-                _hint.Text = "点击穿透中：先打开「点击标记可传送」";
-                return;
-            }
-            var hit = _hit.OrderBy(h => (h.pt - p).Length).FirstOrDefault();
-            if (hit.mark == null) { _hint.Text = "没点中标记，靠近些再点"; return; }
-            if ((hit.pt - p).Length > 16) { _hint.Text = "没点中标记，靠近些再点"; return; }
-            if (string.IsNullOrEmpty(hit.mark.Id)) { _hint.Text = "该标记没有可用的传送 id"; return; }
-            _hint.Text = "正在传送：" + hit.mark.Title;
-            TravelRequested?.Invoke(hit.mark.Id, hit.mark.U, hit.mark.V);
+            _hint = text;
+            _hintUntil = DateTime.UtcNow.AddSeconds(3);
+            _surface.Update(_scene,text);
         }
 
-        /// <summary>外部显示一条提示（传送结果等）。</summary>
-        public void SetHint(string text) => _hint.Text = text;
-
-        public void Render(List<MinimapMark> marks, double pu, double pv, double heading, string title, int layer)
+        public void Render(MinimapScene scene, int pid)
         {
-            PlaceOverGame(_bridge.TargetPid, 24, 84, (int)Size, (int)Size, true);
-            ClickThrough = !ClickEnabled;
-
-            _map.Children.Clear();
-            _hit.Clear();
-            _title.Text = string.IsNullOrEmpty(title) ? "小地图" : $"{title}　第 {layer} 层";
-
-            double cx = Size / 2, cy = Size / 2 + 6, radius = Size / 2 - 26;
-            double scale = _scale();
-
-            // 同心圆
-            for (int i = 1; i <= 2; i++)
-            {
-                var ring = new Ellipse
-                {
-                    Width = radius * 2 * i / 2, Height = radius * 2 * i / 2,
-                    Stroke = RingBrush,
-                    StrokeThickness = 1
-                };
-                Canvas.SetLeft(ring, cx - radius * i / 2);
-                Canvas.SetTop(ring, cy - radius * i / 2);
-                _map.Children.Add(ring);
-            }
-
-            // 标记
-            foreach (var m in marks)
-            {
-                double dx = (m.U - pu) * scale;
-                double dy = -(m.V - pv) * scale;
-                double dist = Math.Sqrt(dx * dx + dy * dy);
-                bool clamped = dist > radius;
-                if (clamped && m.Category != "enemies") continue;   // 远处的收集点先不画
-                if (clamped)
-                {
-                    dx = dx / dist * radius;
-                    dy = dy / dist * radius;
-                }
-
-                double px = cx + dx, py = cy + dy;
-                double dot = m.Category == "enemies" ? 7 : 8;
-
-                var e = new Ellipse
-                {
-                    Width = dot, Height = dot,
-                    Fill = MarkBrush(m),
-                    Opacity = clamped ? 0.45 : 1.0,
-                    ToolTip = m.Title + (m.Distance > 0 ? $"　{m.Distance:0} 米" : "")
-                };
-                Canvas.SetLeft(e, px - dot / 2);
-                Canvas.SetTop(e, py - dot / 2);
-                _map.Children.Add(e);
-
-                if (!clamped) _hit.Add((m, new Point(px, py)));
-            }
-
-            // 玩家（三角形，按朝向旋转）
-            var arrow = new Polygon
-            {
-                Points = new PointCollection { new Point(0, -10), new Point(7, 7), new Point(0, 3.5), new Point(-7, 7) },
-                Fill = PlayerBrush,
-                Stroke = PlayerStroke,
-                StrokeThickness = 1.2
-            };
-            Canvas.SetLeft(arrow, cx);
-            Canvas.SetTop(arrow, cy);
-            arrow.RenderTransformOrigin = new Point(0.5, 0.5);
-            arrow.RenderTransform = new RotateTransform(heading * 180 / Math.PI + 90);
-            _map.Children.Add(arrow);
-
-            // 署名放右下角：左下角是提示文字，叠在一起会互相压住
-            Canvas.SetLeft(_signature, Size - 62);
-            Canvas.SetTop(_signature, Size - 20);
-            _map.Children.Add(_signature);
-        }
-
-        private static Brush MarkBrush(MinimapMark m)
-        {
-            if (m.Collected) return CollectedBrush;
-            return m.Category switch
-            {
-                "enemies" => EnemyBrush,
-                "bells" => BellBrush,
-                "challenges" => ChallengeBrush,
-                "flowers" => FlowerBrush,
-                _ => FlowerBrush
-            };
+            _scene = scene;
+            if (scene == null) { _surface.Update(null,""); Hide(); return; }
+            PlaceOverGame(pid,24,84,(int)MinimapSurface.Side,(int)MinimapSurface.Side,fromRight:true,onlyGame:true);
+            string mode = scene.Painted ? "手绘地图" : "雷达";
+            _surface.Update(scene,DateTime.UtcNow < _hintUntil ? _hint :
+                mode + (ClickThrough ? "  ·  鼠标穿透" : "  ·  点击标记传送"));
         }
     }
 

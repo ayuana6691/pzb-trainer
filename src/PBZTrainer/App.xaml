@@ -12,23 +12,23 @@
             <local:TextToVisibilityConverter x:Key="TextVis"/>
 
             <!-- 水墨暗色 + 朱砂红 -->
-            <SolidColorBrush x:Key="Bg" Color="#0B0B0E"/>
-            <SolidColorBrush x:Key="Bg2" Color="#141018"/>
-            <SolidColorBrush x:Key="Panel" Color="#121116"/>
-            <SolidColorBrush x:Key="Card" Color="#17151B"/>
-            <SolidColorBrush x:Key="CardHover" Color="#1E1B23"/>
-            <SolidColorBrush x:Key="Border" Color="#2A2431"/>
-            <SolidColorBrush x:Key="Text" Color="#EDE7E0"/>
-            <SolidColorBrush x:Key="SubText" Color="#8C8390"/>
-            <SolidColorBrush x:Key="Accent" Color="#C0392B"/>
+            <SolidColorBrush x:Key="Bg" Color="#101216"/>
+            <SolidColorBrush x:Key="Bg2" Color="#15181D"/>
+            <SolidColorBrush x:Key="Panel" Color="#14171C"/>
+            <SolidColorBrush x:Key="Card" Color="#1B1E24"/>
+            <SolidColorBrush x:Key="CardHover" Color="#292D35"/>
+            <SolidColorBrush x:Key="Border" Color="#30343C"/>
+            <SolidColorBrush x:Key="Text" Color="#F1F2F5"/>
+            <SolidColorBrush x:Key="SubText" Color="#A3ABBA"/>
+            <SolidColorBrush x:Key="Accent" Color="#C64B3C"/>
             <SolidColorBrush x:Key="AccentText" Color="#FFF4F0"/>
             <SolidColorBrush x:Key="Jade" Color="#57C7B4"/>
             <SolidColorBrush x:Key="Gold" Color="#7A6547"/>
-            <SolidColorBrush x:Key="Warn" Color="#EBC074"/>
+            <SolidColorBrush x:Key="Warn" Color="#F0BC72"/>
             <SolidColorBrush x:Key="Divider" Color="#908797"/>
-            <SolidColorBrush x:Key="Chip" Color="#1B181F"/>
-            <SolidColorBrush x:Key="SwitchOff" Color="#3A3340"/>
-            <SolidColorBrush x:Key="ControlHover" Color="#20FFFFFF"/>
+            <SolidColorBrush x:Key="Chip" Color="#252932"/>
+            <SolidColorBrush x:Key="SwitchOff" Color="#404752"/>
+            <SolidColorBrush x:Key="ControlHover" Color="#14FFFFFF"/>
             <SolidColorBrush x:Key="ControlPressed" Color="#34000000"/>
             <SolidColorBrush x:Key="ControlFocus" Color="#EF8C7D"/>
 
@@ -48,7 +48,7 @@
 
             <Style x:Key="Btn" TargetType="Button">
                 <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-                <Setter Property="FontSize" Value="12.5"/>
+                <Setter Property="FontSize" Value="13"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                 <Setter Property="Background" Value="Transparent"/>
@@ -175,7 +175,7 @@
                                     <Grid>
                                         <Border x:Name="feedback" CornerRadius="11.5" IsHitTestVisible="False"/>
                                         <Border x:Name="thumb" Width="17" Height="17" CornerRadius="8.5"
-                                                Background="#A79CA8" HorizontalAlignment="Left" Margin="3,0,0,0"/>
+                                                Background="#CDD1DB" HorizontalAlignment="Left" Margin="3,0,0,0"/>
                                     </Grid>
                                 </Border>
                                 <Path x:Name="loadingRing" Width="16" Height="16" Visibility="Collapsed"
@@ -227,7 +227,88 @@
                 </Setter>
             </Style>
 
+            <!-- 只用于应用内的单层菜单，保留输入框自带的编辑菜单。 -->
+            <Style x:Key="DropMenuItem" TargetType="MenuItem">
+                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="MenuItem">
+                            <Border x:Name="Item" Background="{TemplateBinding Background}" CornerRadius="5"
+                                    Padding="9,4,12,4" SnapsToDevicePixels="True">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="23"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Path x:Name="Check" Data="M 1,6 L 5,10 L 13,2" StrokeThickness="1.8"
+                                          Stroke="{TemplateBinding Foreground}" StrokeLineJoin="Round"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Hidden"/>
+                                    <TextBlock Grid.Column="1" Text="{TemplateBinding Header}" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+                                    <TextBlock Grid.Column="2" x:Name="Count" Text="{TemplateBinding InputGestureText}"
+                                               Margin="18,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/>
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsHighlighted" Value="True">
+                                    <Setter TargetName="Item" Property="Background" Value="{DynamicResource ControlHover}"/>
+                                </Trigger>
+                                <Trigger Property="IsChecked" Value="True">
+                                    <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                    <Setter TargetName="Item" Property="Background" Value="{DynamicResource Accent}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+                                    <Setter TargetName="Count" Property="Foreground" Value="{DynamicResource AccentText}"/>
+                                </Trigger>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter TargetName="Item" Property="Opacity" Value=".5"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="DropMenu" TargetType="ContextMenu">
+                <Setter Property="ItemContainerStyle" Value="{StaticResource DropMenuItem}"/>
+                <Setter Property="Background" Value="{DynamicResource Card}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+                <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+                <Setter Property="MinWidth" Value="164"/>
+                <Setter Property="MaxWidth" Value="380"/>
+                <Setter Property="MaxHeight" Value="332"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContextMenu">
+                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="5" SnapsToDevicePixels="True">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                              CanContentScroll="False" Focusable="False">
+                                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </ScrollViewer>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="GridViewHeader" TargetType="GridViewColumnHeader">
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="GridViewColumnHeader">
+                            <Border Background="{DynamicResource Chip}" Padding="6,0" SnapsToDevicePixels="True">
+                                <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource SubText}"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style x:Key="GridViewRow" TargetType="ListViewItem">
+                <Setter Property="MinHeight" Value="32"/>
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                 <Setter Property="Margin" Value="0"/>
@@ -258,7 +339,7 @@
 
             <Style x:Key="ValueBox" TargetType="TextBox">
                 <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
-                <Setter Property="FontSize" Value="12.5"/>
+                <Setter Property="FontSize" Value="13"/>
                 <!-- 26 高时内容区只剩约 18 DIP，12.5px 雅黑的行高约 21 DIP，文字上下会被裁掉 -->
                 <Setter Property="MinHeight" Value="28"/>
                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
@@ -275,8 +356,8 @@
                             <Border x:Name="bd" Background="{TemplateBinding Background}" CornerRadius="6"
                                     BorderThickness="{TemplateBinding BorderThickness}"
                                     BorderBrush="{TemplateBinding BorderBrush}">
-                                <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}"
-                                              VerticalAlignment="Center"/>
+                                <!-- TextBox 会把 Padding 传给内容宿主，不能再叠加同样的 Margin。 -->
+                                <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">

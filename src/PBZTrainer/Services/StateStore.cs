@@ -27,7 +27,7 @@ namespace PBZTrainer.Services
         public string StatePath => Path.Combine(Directory, "trainer_state.json");
         public string PrefsPath => Path.Combine(Directory, "preferences.json");
 
-        public string SelectedPage { get; set; } = "基础功能";
+        public string SelectedPage { get; set; } = "home";
         public bool AutoSave { get; set; } = true;
         public bool OnlyWhenTargetOrPanelForeground { get; set; } = true;
         /// <summary>启动时是否套用上次的开关与数值（默认开）。</summary>
@@ -45,7 +45,16 @@ namespace PBZTrainer.Services
         public int SpawnHotkeyDistance { get; set; } = 6;
         public bool SpawnHotkeyFriendly { get; set; }
 
-        public string Theme { get; set; } = "雾紫晴岚";
+        public string Theme { get; set; } = "墨色朱砂";
+        public bool CheckUpdates { get; set; } = true;
+        public bool DownloadUpdates { get; set; }
+        public bool RememberPage { get; set; }
+        public bool FavoritesInitialized { get; set; }
+        public bool MapArtwork { get; set; } = true;
+        public bool MapCollected { get; set; } = true;
+        public double MapZoom { get; set; } = 1;
+        public JsonObject Presets { get; private set; } = new();
+        public JsonObject CompatibilityHistory { get; private set; } = new();
         public List<string> Favorites { get; } = new();
         public bool WriteFailed { get; private set; }
         private readonly List<string> _recoveryNotes = new();
@@ -126,6 +135,16 @@ namespace PBZTrainer.Services
             if (ReadWithBackup(PrefsPath) is JsonObject p)
             {
                 Theme = Str(p["Theme"]) ?? Theme;
+                CheckUpdates = Bool(p["CheckUpdates"], true);
+                DownloadUpdates = Bool(p["DownloadUpdates"], false);
+                RememberPage = Bool(p["RememberPage"], false);
+                FavoritesInitialized = Bool(p["FavoritesInitialized"], false);
+                MapArtwork = Bool(p["MapArtwork"], true);
+                MapCollected = Bool(p["MapCollected"], true);
+                if (p["MapZoom"] is JsonValue z && z.TryGetValue<double>(out double zoom) && double.IsFinite(zoom))
+                    MapZoom = Math.Clamp(zoom, .65, 3);
+                Presets = p["Presets"] as JsonObject ?? new();
+                CompatibilityHistory = p["CompatibilityHistory"] as JsonObject ?? new();
                 if (p["Favorites"] is JsonArray arr)
                 {
                     Favorites.Clear();
@@ -196,7 +215,7 @@ namespace PBZTrainer.Services
                     ["Features"] = feats
                 };
 
-                var opt = new JsonSerializerOptions { WriteIndented = true };
+                var opt = new JsonSerializerOptions(JsonSerializerOptions.Default) { WriteIndented = true };
                 WriteAtomic(StatePath, root.ToJsonString(opt));
 
                 var favs = new JsonArray();
@@ -204,6 +223,15 @@ namespace PBZTrainer.Services
                 var prefs = new JsonObject
                 {
                     ["Theme"] = Theme,
+                    ["CheckUpdates"] = CheckUpdates,
+                    ["DownloadUpdates"] = DownloadUpdates,
+                    ["RememberPage"] = RememberPage,
+                    ["FavoritesInitialized"] = FavoritesInitialized,
+                    ["MapArtwork"] = MapArtwork,
+                    ["MapCollected"] = MapCollected,
+                    ["MapZoom"] = MapZoom,
+                    ["Presets"] = Presets.DeepClone(),
+                    ["CompatibilityHistory"] = CompatibilityHistory.DeepClone(),
                     ["Favorites"] = favs
                 };
                 WriteAtomic(PrefsPath, prefs.ToJsonString(opt));

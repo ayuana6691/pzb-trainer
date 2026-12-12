@@ -144,15 +144,28 @@ namespace PBZTrainer.Views
             Line("检测到 PBZ 进程：" + (games.Count == 0 ? "无" : string.Join("；", games)));
 
             var game = Injector.FindGame();
+            Line(GameEnvironment.Inspect().ModReport);
             Line("选中进程：" + (game == null ? "无（可能权限不足或未启动）" : $"{game.Pid} · {game.ExePath}"));
-            Line("运行模块已加载：" + (game != null ? (Injector.BridgeIsLoaded(game.Pid) ? "是" : "否") : "-"));
+            if (game != null)
+            {
+                try { Line("游戏文件版本：" + System.Diagnostics.FileVersionInfo.GetVersionInfo(game.ExePath).FileVersion); }
+                catch { Line("游戏文件版本：无法读取"); }
+                bool loaded = Injector.BridgeIsLoaded(game.Pid, out string loadedPath);
+                Line("运行模块已加载：" + (loaded ? "是" : "否"));
+                if (loadedPath != null && compPath != null &&
+                    !string.Equals(loadedPath, compPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    Line("游戏中加载的模块来自其他目录：" + System.IO.Path.GetDirectoryName(loadedPath));
+                    Line("请完全退出游戏后重开，让当前修改器加载自带的运行模块。");
+                }
+            }
             Line("");
 
             if (!_bridge.IsConnected)
             {
                 Line("当前未连接。状态：" + _bridge.State + " · " + _bridge.LastMessage);
                 if (!string.IsNullOrEmpty(_bridge.FailureHint)) Line("建议：" + _bridge.FailureHint);
-                if (!preview) Line("可尝试：关闭其他修改器窗口 → 以管理员运行 → 完全退出游戏重开。");
+                else if (!preview) Line("可尝试：关闭其他修改器窗口 → 以管理员运行 → 完全退出游戏重开。");
                 _output.Text = sb.ToString();
                 _status.Text = "未连接，已生成基础信息";
                 return;

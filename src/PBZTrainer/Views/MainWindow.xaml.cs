@@ -61,10 +61,12 @@ namespace PBZTrainer.Views
         public MainWindow()
         {
             InitializeComponent();
+            Ui.BindPlaceholder(SearchBox, SearchHint);
             FitToWorkArea();
 
             _visible = new ListCollectionView(_all);
             _visible.LiveFilteringProperties.Add(nameof(FeatureVm.IsEnabled));
+            _visible.LiveFilteringProperties.Add(nameof(FeatureVm.IsFavorite));
             _visible.IsLiveFiltering = true;
             ((INotifyCollectionChanged)_visible).CollectionChanged += (_, __) => UpdateFeatureSummary();
             FeatureCards.ItemsSource = _visible;
@@ -100,6 +102,7 @@ namespace PBZTrainer.Views
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            Loaded -= OnLoaded;
             _state = new StateStore(System.IO.Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "影之刃零修改器"));
 
@@ -107,6 +110,9 @@ namespace PBZTrainer.Views
             foreach (var info in catalog) _all.Add(new FeatureVm(info));
             _suppressSave = true;
             _state.Load(_all);
+            _overlay.MapArtwork = _state.MapArtwork;
+            _overlay.MapCollected = _state.MapCollected;
+            _overlay.MapZoom = _state.MapZoom;
             _suppressSave = false;
 
             string startup = NormalizeStartup(App.StartupPage);
@@ -116,7 +122,8 @@ namespace PBZTrainer.Views
             string saved = NormalizeStartup(_state.SelectedPage);
             bool validSaved = !string.IsNullOrEmpty(saved) &&
                               NavModel.SelectMany(g => g.Items).Any(i => i.Tag == saved);
-            _tab = validStartup ? startup : (validSaved ? saved : "cat:" + FeatureCategories[0].Name);
+            _tab = validStartup ? startup : (_state.RememberPage && validSaved ? saved : "home");
+            InitializeAssistant();
 
             PanelKeyHint.Text = (string.IsNullOrEmpty(_state.PanelToggleHotkey) ? "未设置" : _state.PanelToggleHotkey) + " 显隐";
             CountBadge.Text = $"{_all.Count} 项";
@@ -140,7 +147,7 @@ namespace PBZTrainer.Views
                 : "已关闭：每次启动都是全部关闭的干净状态";
             RebuildHotkeys();
 
-            _hotkeys.Filter = _ => ShouldFire();
+            _hotkeys.Filter = ShouldFire;
             _hotkeys.Start();
 
             _poll.Start();
@@ -173,7 +180,7 @@ namespace PBZTrainer.Views
 
         private async Task AutoConnectAsync()
         {
-            if (_connecting || _restoring) return;
+            if (_connecting || _restoring || _switchingPreset) return;
             _connectionVersion++;
             _restorePending = false;
             _connecting = true;
@@ -187,11 +194,15 @@ namespace PBZTrainer.Views
 
                 (_views.GetValueOrDefault("chain") as SkillChainView)?.ResetConnection();
                 bool ok = await _bridge.ConnectAsync(true, m => Dispatcher.Invoke(() => SetStatus(m, "#8C8390", "◌")));
+                _environment = GameEnvironment.Inspect();
+                _undoPreset = null;
                 if (ok)
                 {
                     var runningCompletion = _views.GetValueOrDefault("completion") as CompletionView;
                     var chain = _views.GetValueOrDefault("chain") as SkillChainView;
-                    _views.Clear();
+                    // 助手页直接绑定当前客户端。保留已编辑的预设和正在计时的练习。
+                    foreach (var tag in _views.Keys.Where(k => k is not ("home" or "backups" or "practice" or "updates")).ToArray())
+                        _views.Remove(tag);
                     if (runningCompletion?.IsRunning == true) _views["completion"] = runningCompletion;
                     if (chain != null)
                     {
@@ -201,6 +212,8 @@ namespace PBZTrainer.Views
                     if (PageHost.Visibility == Visibility.Visible && !IsFeatureTab(_tab))
                         PageHost.Content = GetView(_tab);
                     SyncFeatureStates();
+                    if (_tab == "home") RefreshFavorites();
+                    if (_tab == "explore" && _exploration != null) _ = _exploration.RefreshConnectionAsync();
                     foreach (var vm in _all) vm.RestoreFailure = "";
                     RebuildHotkeys();
                     ShowToast(_bridge.GateOk
@@ -235,7 +248,7 @@ namespace PBZTrainer.Views
             {
                 bool preview = !Injector.HasEmbeddedBridge;
                 SetStatus(preview ? "界面预览" : "运行模块未就绪", "#D9A441", "○");
-                SubtitleText.Text = preview ? "可以浏览各页，连接游戏需要单独提供运行模块" : "内置运行模块加载失败，可打开连接诊断查看详情";
+                RefreshAssistant();
                 FooterInfo.Text = "等待运行模块";
                 return;
             }
@@ -271,7 +284,7 @@ namespace PBZTrainer.Views
             if (_bridge.IsConnected)
             {
                 var parts = new List<string>();
-                if (!string.IsNullOrEmpty(_bridge.Player)) parts.Add("角色 " + _bridge.Player);
+                if (!string.IsNullOrEmpty(_bridge.Player) && _bridge.Player.Any(char.IsLetter)) parts.Add("角色 " + _bridge.Player);
                 if (!string.IsNullOrEmpty(_bridge.World))
                 {
                     string w = _bridge.World;
@@ -286,21 +299,21 @@ namespace PBZTrainer.Views
                 info = parts.Count > 0 ? string.Join(" · ", parts) : "已连接游戏进程";
             }
             FooterInfo.Text = info;
-            SubtitleText.Text = _bridge.IsConnected
-                ? (_bridge.Ready ? "对话已建立 · 功能即时生效" : "已连接 · 等待角色状态")
-                : "水墨江湖 · 全功能训练器";
+            RefreshAssistant();
+
         }
 
         private void SetStatus(string text, string color, string glyph)
         {
             StatusText.Text = text;
+            StatusText.ToolTip = text;
             StatusText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
             StatusDot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
         }
 
         private async Task PollAsync()
         {
-            if (_polling || _connecting || _restoring) return;
+            if (_polling || _connecting || _restoring || _switchingPreset) return;
             if (_bridge.IsConnected)
             {
                 int version = _connectionVersion;
@@ -340,27 +353,21 @@ namespace PBZTrainer.Views
             if (_visible == null || !IsFeatureTab(_tab)) return;
             string query = SearchBox.Text.Trim();
             bool enabledOnly = OnlyEnabledFilter.IsChecked == true;
-            bool acrossCategories = enabledOnly || query.Length > 0;
-            using (_visible.DeferRefresh())
+            bool favorites = StarFilter.IsChecked == true;
+            bool search = query.Length != 0;
+            bool all = CurrentCategory == "全部" || search;
+            _visible.Filter = item =>
             {
-                if (acrossCategories && _visible.GroupDescriptions.Count == 0)
-                    _visible.GroupDescriptions.Add(new PropertyGroupDescription(nameof(FeatureVm.Page)));
-                else if (!acrossCategories)
-                    _visible.GroupDescriptions.Clear();
-                _visible.Filter = item =>
-                {
-                    var vm = (FeatureVm)item;
-                    if (!acrossCategories) return vm.Page == CurrentCategory;
-                    if (enabledOnly && (!vm.HasToggle || !vm.IsEnabled)) return false;
-                    return query.Length == 0 || vm.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || vm.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || vm.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || vm.Page.Contains(query, StringComparison.OrdinalIgnoreCase);
-                };
-            }
-            PageTitle.Text = enabledOnly ? "已开启的功能" : acrossCategories ? "搜索结果" : CurrentCategory;
-            PageSubtitle.Text = enabledOnly ? "全部分类 · 最近确认的开关状态" : acrossCategories ? "全部分类" :
-                FeatureCategories.FirstOrDefault(c => c.Name == CurrentCategory).Hint;
+                var vm = (FeatureVm)item;
+                if (!all && vm.Page != CurrentCategory) return false;
+                if (enabledOnly && (!vm.HasToggle || !vm.IsEnabled)) return false;
+                if (favorites && !vm.IsFavorite) return false;
+                return !search || vm.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || vm.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || vm.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || vm.Page.Contains(query, StringComparison.OrdinalIgnoreCase);
+            };
+            Categories.Visibility = search ? Visibility.Collapsed : Visibility.Visible;
             UpdateFeatureSummary();
             CardScroll.ScrollToTop();
         }
@@ -368,13 +375,9 @@ namespace PBZTrainer.Views
         private void UpdateFeatureSummary()
         {
             if (!IsFeatureTab(_tab)) return;
-            bool enabledOnly = OnlyEnabledFilter.IsChecked == true;
-            bool searching = !string.IsNullOrWhiteSpace(SearchBox.Text);
-            int total = enabledOnly ? _all.Count(f => f.HasToggle) :
-                searching ? _all.Count : _all.Count(f => f.Page == CurrentCategory);
-            CountBadge.Text = $"{_visible.Count} / {total} 项";
+            CountBadge.Text = $"{_visible.Count} / {_all.Count} 项";
             EmptyHint.Visibility = _visible.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
-            EmptyHint.Text = enabledOnly && !searching ? "当前没有开启的功能" : "没有匹配的功能，试试其他关键词";
+            EmptyHint.Text = "没有符合条件的功能，可切到全部或清除筛选";
         }
 
         private void RestoreToggle_Click(object sender, RoutedEventArgs e)
@@ -406,8 +409,12 @@ namespace PBZTrainer.Views
         private void SaveState()
         {
             if (_state == null) return;
-            _state.SelectedPage = IsFeatureTab(_tab) ? CurrentCategory : _tab;
+            _state.SelectedPage = IsFeatureTab(_tab) && CurrentCategory != "全部" ? CurrentCategory : _tab;
+            _state.MapArtwork = _overlay.MapArtwork;
+            _state.MapCollected = _overlay.MapCollected;
+            _state.MapZoom = _overlay.MapZoom;
             _state.Save(_all);
+            if (_tab == "home") UpdatePresetIndicators();
             SaveHint.Text = _state.WriteFailed ? "状态暂时无法写入" : "状态已自动保存";
         }
 
@@ -415,7 +422,7 @@ namespace PBZTrainer.Views
 
         private static bool IsFeatureTab(string tag) => tag != null && tag.StartsWith("cat:");
 
-        private TextBox ActiveSearchBox => SearchHost.Visibility == Visibility.Visible
+        private TextBox ActiveSearchBox => FeatureHost.Visibility == Visibility.Visible
             ? SearchBox : (PageHost.Content as ISearchablePage)?.SearchBox;
 
         private static (string Group, (string Tag, string Label, string Hint)[] Items)[] BuildNavModel()
@@ -426,7 +433,16 @@ namespace PBZTrainer.Views
 
             return new[]
             {
-                ("功能", featureItems),
+                ("助手", new[]
+                {
+                    ("home", "常用面板", "当前状态、常用开关和玩法预设"),
+                    ("backups", "存档管理", "自动快照、手动备份与恢复"),
+                    ("explore", "探索助手", "地图、收集进度与自定义标记"),
+                    ("practice", "首领练习", "练习计时、战报和装备搭配"),
+                    ("photo", "摄影与快捷面板", "游戏截图、慢动作与快捷控制"),
+                    ("updates", "版本与外观", "检查更新、兼容性、模组和主题")
+                }),
+                ("功能", featureItems.Prepend(("cat:全部", "全部功能", "浏览所有开关、数值和操作")).ToArray()),
                 ("物品", new[]
                 {
                     ("add", "添加物品", "从完整物品目录中选取并添加"),
@@ -435,7 +451,7 @@ namespace PBZTrainer.Views
                 ("世界", new[]
                 {
                     ("spawn", "生成怪物", "按原生流程生成敌人"),
-                    ("map", "探索与地图", "读取地点并传送"),
+                    ("map", "地点传送", "读取地点并传送"),
                     ("minimap", "小地图", "游戏画面上的实时小地图"),
                     ("esp", "透视", "目标方框与标签")
                 }),
@@ -462,114 +478,6 @@ namespace PBZTrainer.Views
 
         private static readonly (string Group, (string Tag, string Label, string Hint)[] Items)[] NavModel = BuildNavModel();
 
-        private readonly Dictionary<string, (Button Button, Border Bar, TextBlock Text)> _nav = new();
-        private readonly HashSet<string> _navExpanded = new() { "功能" };
-
-        private void BuildNav()
-        {
-            NavPanel.Children.Clear();
-            _nav.Clear();
-
-            foreach (var group in NavModel)
-            {
-                bool expanded = _navExpanded.Contains(group.Group);
-                var headContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                headContent.Children.Add(new TextBlock
-                {
-                    Text = expanded ? "▼" : "▶",
-                    FontSize = 8,
-                    FontFamily = new FontFamily("Segoe UI Symbol"),
-                    Foreground = Ui.Brush("Accent"),
-                    Width = 14,
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                headContent.Children.Add(new TextBlock
-                {
-                    Text = group.Group,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = Ui.Brush("SubText"),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-                headContent.Children.Add(new TextBlock
-                {
-                    Text = "  " + group.Items.Length,
-                    FontSize = 9.5,
-                    Foreground = Ui.Brush("Divider"),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-
-                var head = new Button
-                {
-                    Content = headContent,
-                    Style = Ui.Style("Btn"),
-                    Height = 26,
-                    Margin = new Thickness(0, 6, 0, 0),
-                    Padding = new Thickness(8, 0, 8, 0),
-                    HorizontalContentAlignment = HorizontalAlignment.Left,
-                    ToolTip = expanded ? "收起" : "展开"
-                };
-                head.Click += (_, __) =>
-                {
-                    if (!_navExpanded.Remove(group.Group)) _navExpanded.Add(group.Group);
-                    BuildNav();
-                    ApplyNavHighlight();
-                };
-                NavPanel.Children.Add(head);
-
-                if (!expanded) continue;
-
-                foreach (var item in group.Items)
-                {
-                    var bar = new Border
-                    {
-                        Width = 3,
-                        Height = 13,
-                        CornerRadius = new CornerRadius(2),
-                        Background = Ui.Brush("Accent"),
-                        Visibility = Visibility.Collapsed,
-                        Margin = new Thickness(0, 0, 8, 0)
-                    };
-                    var text = new TextBlock
-                    {
-                        Text = item.Label,
-                        FontSize = 12.5,
-                        Foreground = Ui.Brush("SubText"),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
-                    var content = new StackPanel { Orientation = Orientation.Horizontal };
-                    content.Children.Add(bar);
-                    content.Children.Add(text);
-
-                    var btn = new Button
-                    {
-                        Content = content,
-                        Style = Ui.Style("Btn"),
-                        Height = 29,
-                        Margin = new Thickness(0, 0, 0, 0),
-                        Padding = new Thickness(18, 0, 8, 0),
-                        HorizontalContentAlignment = HorizontalAlignment.Left,
-                        Tag = item.Tag
-                    };
-                    btn.Click += (_, __) => SelectTab(item.Tag);
-                    NavPanel.Children.Add(btn);
-                    _nav[item.Tag] = (btn, bar, text);
-                }
-            }
-        }
-
-        private void ApplyNavHighlight()
-        {
-            foreach (var kv in _nav)
-            {
-                bool on = kv.Key == _tab;
-                kv.Value.Button.Background = on ? Ui.Brush("Chip") : Brushes.Transparent;
-                kv.Value.Text.Foreground = on ? Ui.Brush("Text") : Ui.Brush("SubText");
-                kv.Value.Text.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
-                kv.Value.Bar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-            }
-        }
-
         /// <summary>兼容旧版「基础功能 / 高级功能 / basic / advanced」写法。</summary>
         private static string NormalizeStartup(string raw)
         {
@@ -579,44 +487,6 @@ namespace PBZTrainer.Views
                 return "cat:" + FeatureCategories[0].Name;
             if (FeatureCategories.Any(c => c.Name == raw)) return "cat:" + raw;
             return raw;
-        }
-
-        private void SelectTab(string tag)
-        {
-            _tab = tag;
-
-            var owner = NavModel.FirstOrDefault(g => g.Items.Any(i => i.Tag == tag));
-            if (owner.Group != null) _navExpanded.Add(owner.Group);
-            BuildNav();
-            ApplyNavHighlight();
-            // 分组展开后导航可能超出可视区：等布局完成再把选中项滚进视野
-            if (_nav.TryGetValue(tag, out var entry))
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => entry.Button.BringIntoView()));
-
-            if (IsFeatureTab(tag))
-            {
-                PageHead.Visibility = Visibility.Visible;
-                SearchHost.Visibility = Visibility.Visible;
-                FeatureHost.Visibility = Visibility.Visible;
-                PageHost.Visibility = Visibility.Collapsed;
-                PageHost.Content = null;
-
-                OnlyEnabledFilter.IsChecked = false;
-                if (SearchBox.Text.Length > 0) SearchBox.Clear();
-                else ApplyFilter();
-            }
-            else
-            {
-                PageHead.Visibility = Visibility.Collapsed;
-                SearchHost.Visibility = Visibility.Collapsed;
-                FeatureHost.Visibility = Visibility.Collapsed;
-                PageHost.Content = GetView(tag);
-                PageHost.Visibility = Visibility.Visible;
-                if (tag == "hotkeys") _hotkeyView?.Refresh();
-                CountBadge.Text = $"{_all.Count} 项";
-            }
-            FooterShortcutHint.Text = ActiveSearchBox == null ? "拖标题移动窗口" : "Ctrl+F 搜索 · 拖标题移动窗口";
-            ScheduleSave();
         }
 
         /// <summary>生成怪物页：注入状态存储，用于绑定「一键生成」热键。</summary>
@@ -633,7 +503,11 @@ namespace PBZTrainer.Views
                         SaveState();
                         RebuildHotkeys();
                     },
-                    paused => _hotkeys.Suspended = paused, _all);
+                    paused => _hotkeys.Suspended = paused, _all)
+                {
+                    ChangeFeatureKey = vm => BeginHotkeyCapture(vm, null),
+                    AssistantKeys = () => _keySummary
+                };
             }
             _hotkeyView.Refresh();
             return _hotkeyView;
@@ -660,12 +534,18 @@ namespace PBZTrainer.Views
             if (_views.TryGetValue(tag, out var cached)) return cached;
             FrameworkElement view = tag switch
             {
+                "home" => BuildDashboard(),
+                "updates" => BuildUpdates(),
+                "backups" => _backups,
+                "practice" => Practice,
+                "explore" => Exploration,
+                "photo" => BuildPhotoPage(),
                 "add" => new CatalogView(_bridge, CatalogMode.Grant, "添加物品",
                     "完整物品目录，选中后按数量添加；只补缺，不覆盖已有数量。", "items"),
                 "inv" => new CatalogView(_bridge, CatalogMode.Inventory, "背包管理",
                     "修改持有数量或删除整条记录；删除会写入存档，不能撤销。", "inventory"),
                 "spawn" => MakeSpawnView(),
-                "map" => new CatalogView(_bridge, CatalogMode.Travel, "探索与地图",
+                "map" => new CatalogView(_bridge, CatalogMode.Travel, "地点传送",
                     "读取全域地点并直接传送；也可记录当前位置随时返回。", "locations"),
                 "quest" => new ActionListView(_bridge, new ActionSpec
                 {
@@ -765,7 +645,7 @@ namespace PBZTrainer.Views
                 "hotkeys" => MakeHotkeyView(),
                 "diagnostics" => new DiagnosticsView(_bridge),
                 "completion" => new CompletionView(_bridge),
-                "minimap" => new MinimapView(_bridge, _overlay),
+                "minimap" => new MinimapView(_overlay),
                 "esp" => new EspView(_bridge, _overlay),
                 _ => null
             };
@@ -773,12 +653,7 @@ namespace PBZTrainer.Views
             return view;
         }
 
-        private void Search_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (SearchHint != null)
-                SearchHint.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
-            ApplyFilter();
-        }
+        private void Search_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
         private void OnlyEnabledFilter_Click(object sender, RoutedEventArgs e) => ApplyFilter();
 
@@ -881,9 +756,9 @@ namespace PBZTrainer.Views
 
         private void Step(object sender, bool up)
         {
-            if (((FrameworkElement)sender).DataContext is not FeatureVm vm || !vm.CanApply) return;
+            if (_switchingPreset || _restoring || ((FrameworkElement)sender).DataContext is not FeatureVm vm || !vm.CanApply) return;
             double v = vm.NumericValue;
-            double step = v < 1 ? 0.1 : v < 10 ? 1 : v < 100 ? 5 : 100;
+            double step = vm.Id is "game_speed" or "move_speed" or "attack_speed" or "enemy_speed" ? 0.1 : v < 1 ? 0.1 : v < 10 ? 1 : v < 100 ? 5 : 100;
             v = Math.Max(0, up ? v + step : v - step);
             vm.ValueText = v.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
             if (vm.IsEnabled && !vm.IsAction) _ = ApplyAsync(vm);
@@ -897,6 +772,8 @@ namespace PBZTrainer.Views
 
         private void ValueBox_KeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && sender is TextBox box && box.Tag is string old)
+            { box.SetCurrentValue(TextBox.TextProperty, old); box.SelectAll(); e.Handled = true; return; }
             if (e.Key != Key.Enter) return;
             CommitValue((TextBox)sender);
             Keyboard.ClearFocus();
@@ -923,7 +800,11 @@ namespace PBZTrainer.Views
 
         private async Task ApplyAsync(FeatureVm vm, bool? toggleTarget = null)
         {
-            if (!vm.CanApply) return;
+            if (!vm.CanApply || _switchingPreset || _restoring)
+            {
+                if (!vm.IsBusy) vm.SetApplyState(false);
+                return;
+            }
             vm.RestoreFailure = "";
             vm.SetApplyState(true, toggleTarget);
 
@@ -938,6 +819,11 @@ namespace PBZTrainer.Views
                 }
 
                 bool target = toggleTarget ?? vm.IsEnabled;
+                if (_bridge.Ready && (!vm.IsSupported || !_bridge.FeatureStates.ContainsKey(vm.Id)))
+                {
+                    ShowToast(vm.Title + " · 当前游戏未提供此功能");
+                    return;
+                }
                 if (vm.HasToggle) vm.DesiredEnabled = target;
                 var result = await _bridge.ApplyFeatureAsync(vm, target);
 
@@ -979,6 +865,7 @@ namespace PBZTrainer.Views
             finally
             {
                 vm.SetApplyState(false);
+                RefreshAssistant();
             }
         }
 
@@ -1028,6 +915,9 @@ namespace PBZTrainer.Views
                     captured.ToggleChecked = !captured.IsEnabled;
                 })));
             }
+            RegisterAssistantKeys();
+            _hotkeyView?.Refresh();
+            _quick?.SetItems(QuickItems());
         }
 
         /// <summary>按热键生成指定的怪物（每个怪物用自己的数量 / 距离 / 阵营）。</summary>
@@ -1059,13 +949,13 @@ namespace PBZTrainer.Views
             }
         }
 
-        private bool ShouldFire()
+        private bool ShouldFire(string combo)
         {
             IntPtr h = GetForegroundWindow();
             if (h == IntPtr.Zero) return !_state.OnlyWhenTargetOrPanelForeground;
             GetWindowThreadProcessId(h, out uint pid);
             if (pid == (uint)Environment.ProcessId)
-                return Keyboard.FocusedElement is not (TextBoxBase { IsReadOnly: false } or PasswordBox);
+                return combo is not ("Ctrl+K" or "Ctrl+F" or "Alt+Left") && Keyboard.FocusedElement is not (TextBoxBase { IsReadOnly: false } or PasswordBox);
             return !_state.OnlyWhenTargetOrPanelForeground || (uint)_bridge.TargetPid == pid;
         }
 
@@ -1111,7 +1001,8 @@ namespace PBZTrainer.Views
                 return;
             }
 
-            e.Handled = HandleSearchShortcut(e.Key, Keyboard.Modifiers);
+            var pressed = e.Key == Key.System ? e.SystemKey : e.Key;
+            e.Handled = FinderKey(pressed, Keyboard.Modifiers) || HandleSearchShortcut(pressed, Keyboard.Modifiers);
         }
 
         private bool HandleSearchShortcut(Key key, ModifierKeys modifiers)
@@ -1125,7 +1016,7 @@ namespace PBZTrainer.Views
                 search.SelectAll();
                 return true;
             }
-            if (key == Key.Escape && modifiers == ModifierKeys.None && search.Text.Length != 0)
+            if (key == Key.Escape && modifiers == ModifierKeys.None && search.IsKeyboardFocusWithin && search.Text.Length != 0)
             {
                 search.Clear();
                 return true;
@@ -1206,6 +1097,7 @@ namespace PBZTrainer.Views
 
         private void Header_MouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (e.Source is Button) return;
             if (e.ChangedButton != MouseButton.Left || e.ButtonState != MouseButtonState.Pressed) return;
             if (e.ClickCount == 2) { ToggleMaximize(); return; }
             try { DragMove(); } catch { }
@@ -1246,16 +1138,17 @@ namespace PBZTrainer.Views
                 Left = _restore.Left; Top = _restore.Top; Width = _restore.Width; Height = _restore.Height;
             }
             ApplyChrome();
+            MaxButton.Content = _maximized ? "\uE923" : "\uE922";
             MaxButton.Foreground = _maximized ? Ui.Brush("Accent") : Ui.Brush("SubText");
         }
 
         private void ApplyChrome()
         {
-            Thickness margin = _maximized ? new Thickness(0) : new Thickness(16);
+            Thickness margin = _maximized ? new Thickness(0) : new Thickness(12);
             CornerRadius radius = _maximized ? new CornerRadius(0) : new CornerRadius(12);
             Shell.Margin = margin; Shell.CornerRadius = radius;
             Shadow.Margin = margin; Shadow.CornerRadius = radius;
-            AuthorStrip.CornerRadius = _maximized ? new CornerRadius(0) : new CornerRadius(12, 12, 0, 0);
+            TitleBar.CornerRadius = _maximized ? new CornerRadius(0) : new CornerRadius(12, 12, 0, 0);
         }
 
         private void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -1269,6 +1162,7 @@ namespace PBZTrainer.Views
                 _connectionVersion++;
                 _restorePending = false;
                 _poll.Stop();
+                CloseAssistant();
                 _overlay.StopAll();
                 SaveState();
                 _hotkeys.Dispose();
@@ -1280,6 +1174,7 @@ namespace PBZTrainer.Views
         private void ShowToast(string text, double seconds = 2.4)
         {
             ToastText.Text = text;
+            _quick?.Notify(text);
             Toast.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)));
             _toastTimer.Interval = TimeSpan.FromSeconds(seconds);
             _toastTimer.Stop();

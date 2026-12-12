@@ -186,8 +186,9 @@ namespace PBZTrainer.Services
                 ["clickEnabled"] = clickEnabled
             }, ct, 20000);
 
-        public Task<JsonObject> MinimapFrameAsync(long stamp, CancellationToken ct = default)
-            => RequestAsync(new JsonObject { ["command"] = "minimap.frame", ["stamp"] = stamp }, ct, 15000);
+        // stamp 是服务器返回的字符串。留空请求完整标记，回传相同值时可能只返回动态信息。
+        public Task<JsonObject> MinimapFrameAsync(string stamp = "", CancellationToken ct = default)
+            => RequestAsync(new JsonObject { ["command"] = "minimap.frame", ["stamp"] = stamp ?? "" }, ct, 15000);
 
         public Task<JsonObject> MinimapTravelAsync(string stamp, string targetId, CancellationToken ct = default)
             => MinimapTravelAsync(stamp, targetId, double.NaN, double.NaN, ct);

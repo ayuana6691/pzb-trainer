@@ -33,10 +33,36 @@ namespace PBZTrainer.Views
         public string EspStatus { get; private set; } = "透视未开启";
         public event Action Changed;
 
-        private long _lastMinimapFrame;
         private int _espOffTicks;
         private string _minimapStamp = "";
-        private double _scale = 2000; // 每 1 uv 对应的像素
+        private bool _readingMap;
+        private int _mapSession;
+        internal MapAtlas Atlas { get; } = new(System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "影之刃零修改器"));
+        internal MinimapScene Scene { get; private set; }
+        internal bool MapArtwork { get; set; } = true;
+        internal bool MapCollected { get; set; } = true;
+        internal double MapZoom { get; set; } = 1;
+        internal bool MapClicks { get; private set; }
+
+        internal void RedrawMap()
+        {
+            if (Scene != null)
+            {
+                Scene = Scene with { UseArtwork = MapArtwork, ShowCollected = MapCollected, Zoom = MapZoom };
+                _minimap?.Render(Scene, _bridge.TargetPid);
+                string kind = Scene.Painted ? "手绘地图" : MapArtwork ? "雷达 · 此处未覆盖" : "雷达";
+                MinimapStatus = $"{Scene.Area.Label} · {kind}";
+            }
+            Raise();
+        }
+
+        private void ClearFrame()
+        {
+            Scene = null;
+            _minimapStamp = "";
+            _minimap?.Render(null,0);
+        }
 
         public OverlayService(BridgeClient bridge)
         {
@@ -51,6 +77,16 @@ namespace PBZTrainer.Views
 
         public async Task<bool> SetMinimapAsync(bool enabled, bool clickEnabled)
         {
+            if (!enabled && !_bridge.IsConnected)
+            {
+                _mapSession++;
+                _minimapTimer.Stop();
+                MinimapEnabled = false;
+                CloseMinimapWindow();
+                MinimapStatus = "小地图已关闭";
+                Raise();
+                return true;
+            }
             if (!_bridge.IsConnected)
             {
                 MinimapStatus = "请先连接游戏";
@@ -75,6 +111,9 @@ namespace PBZTrainer.Views
                 return false;
             }
 
+            _mapSession++;
+            MapClicks = clickEnabled;
+            _minimapStamp = "";
             MinimapEnabled = enabled;
             if (enabled)
             {
@@ -97,7 +136,7 @@ namespace PBZTrainer.Views
         {
             if (_minimap == null)
             {
-                _minimap = new MinimapOverlayWindow(_bridge, () => _minimapStamp, () => _scale);
+                _minimap = new MinimapOverlayWindow();
                 _minimap.TravelRequested += async (id, u, v) =>
                 {
                     string result = "传送失败";
@@ -128,7 +167,6 @@ namespace PBZTrainer.Views
                 };
                 _minimap.Show();
             }
-            _minimap.ClickEnabled = clickEnabled;
             _minimap.ClickThrough = !clickEnabled;
         }
 
@@ -136,36 +174,59 @@ namespace PBZTrainer.Views
         {
             try { _minimap?.Close(); } catch { }
             _minimap = null;
+            ClearFrame();
+            Atlas.Reset();
         }
 
         private async Task TickMinimapAsync()
         {
-            if (!MinimapEnabled || !_bridge.IsConnected) return;
+            if (!MinimapEnabled || _readingMap) return;
+            if (!_bridge.IsConnected || !_bridge.Ready) { ClearFrame(); MinimapStatus = "等待游戏地图"; Raise(); return; }
+            _readingMap = true;
+            int session = _mapSession;
+            string world = _bridge.World;
             try
             {
-                var f = await _bridge.MinimapFrameAsync(_lastMinimapFrame);
-                _espOffTicks = 0;
+                string requestedStamp = Scene?.Area.World == world ? _minimapStamp : "";
+                var f = await _bridge.MinimapFrameAsync(requestedStamp);
+                if (session != _mapSession || !MinimapEnabled) return;
                 if (!f.Flag("ok"))
                 {
+                    ClearFrame();
                     MinimapStatus = f.Str("message") ?? "小地图数据不可用";
                     Raise();
                     return;
                 }
 
-                _minimapStamp = f.Str("stamp") ?? _minimapStamp;
-                if (f["sampledAtMs"] != null) _lastMinimapFrame = (long)f["sampledAtMs"].Num();
+                _minimapStamp = f.Str("stamp") ?? "";
 
-                var player = f["player"] as JsonArray;
-                double pu = player != null && player.Count > 1 ? player[0].Num() : 0.5;
-                double pv = player != null && player.Count > 1 ? player[1].Num() : 0.5;
+                if (f["player"] is not JsonArray player || player.Count < 2 ||
+                    !double.IsFinite(player[0].Num(double.NaN)) || !double.IsFinite(player[1].Num(double.NaN)))
+                {
+                    ClearFrame();
+                    MinimapStatus = "等待角色位置";
+                    Raise();
+                    return;
+                }
+                double pu = player[0].Num(), pv = player[1].Num();
                 double heading = f["heading"].Num();
+                var area = new MapArea(world, f.Str("title") ?? "", (int)f["layer"].Num());
+                if (Scene?.Area != area)
+                {
+                    Scene = null;
+                    _minimap?.Render(null,0);
+                }
+                await Atlas.LoadAsync(area);
+                if (session != _mapSession || !MinimapEnabled) return;
+                if (!_bridge.IsConnected || !_bridge.Ready || _bridge.World != world) { ClearFrame(); return; }
 
                 var marks = new List<MinimapMark>();
                 if (f["marks"] is JsonArray ma)
                 {
                     foreach (var m in ma.OfType<JsonObject>())
                     {
-                        if (m["uv"] is not JsonArray uv || uv.Count < 2) continue;
+                        if (m["uv"] is not JsonArray uv || uv.Count < 2 ||
+                            !double.IsFinite(uv[0].Num(double.NaN)) || !double.IsFinite(uv[1].Num(double.NaN))) continue;
                         marks.Add(new MinimapMark
                         {
                             U = uv[0].Num(), V = uv[1].Num(),
@@ -176,11 +237,17 @@ namespace PBZTrainer.Views
                         });
                     }
                 }
+                else if (Scene?.Area == area && requestedStamp.Length > 0 && requestedStamp == _minimapStamp)
+                {
+                    marks.AddRange(Scene.Marks.Where(m => m.Category != "enemies"));
+                }
+                else _minimapStamp = "";
                 if (f["enemies"] is JsonArray ea)
                 {
                     foreach (var m in ea.OfType<JsonObject>())
                     {
-                        if (m["uv"] is not JsonArray uv || uv.Count < 2) continue;
+                        if (m["uv"] is not JsonArray uv || uv.Count < 2 ||
+                            !double.IsFinite(uv[0].Num(double.NaN)) || !double.IsFinite(uv[1].Num(double.NaN))) continue;
                         marks.Add(new MinimapMark
                         {
                             U = uv[0].Num(), V = uv[1].Num(),
@@ -205,17 +272,17 @@ namespace PBZTrainer.Views
                     }
                     if (n > 0) scale = Math.Max(600, Math.Min(6000, acc / n));
                 }
-                _scale = scale;
-
-                _minimap?.Render(marks, pu, pv, heading, f.Str("title") ?? "", (int)f["layer"].Num());
-                MinimapStatus = $"小地图实时刷新 · {marks.Count} 个标记";
-                Raise();
+                Scene = new MinimapScene(area,new Point(pu,pv),heading,marks,scale,Atlas.Sheets,MapArtwork,MapZoom,MapCollected);
+                RedrawMap();
             }
             catch (Exception ex)
             {
-                MinimapStatus = "小地图刷新失败：" + ex.Message;
+                if (session != _mapSession) return;
+                ClearFrame();
+                MinimapStatus = "小地图刷新失败：" + Injector.Sanitize(ex.Message);
                 Raise();
             }
+            finally { _readingMap = false; }
         }
 
         // ---------- 透视 ----------
@@ -324,8 +391,16 @@ namespace PBZTrainer.Views
             }
         }
 
+        public void SetPhotoHidden(bool hidden)
+        {
+            if (_minimap != null) _minimap.Opacity = hidden ? 0 : 1;
+            if (_esp != null) _esp.Opacity = hidden ? 0 : 1;
+        }
+
         public void StopAll()
         {
+            _mapSession++;
+            MinimapEnabled = false;
             _minimapTimer.Stop();
             _espTimer.Stop();
             CloseMinimapWindow();

@@ -5,408 +5,258 @@
         xmlns:m="clr-namespace:PBZTrainer.Models"
         xmlns:views="clr-namespace:PBZTrainer.Views"
         Title="影之刃零 修改器"
-        Width="1200" Height="900" MinWidth="860" MinHeight="600"
+        Width="1180" Height="810" MinWidth="860" MinHeight="600"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         WindowStartupLocation="CenterScreen" ResizeMode="CanResizeWithGrip"
         FontFamily="{StaticResource UiFont}" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Ideal">
-
     <Window.Resources>
-        <DataTemplate x:Key="CardTemplate" DataType="{x:Type m:FeatureVm}">
-            <Border x:Name="CardRoot"
-                    BorderThickness="1" CornerRadius="9" Margin="6" Padding="15,12"
-                    SnapsToDevicePixels="True">
-                <Border.Style>
-                    <Style TargetType="Border">
-                        <Setter Property="Background" Value="{DynamicResource Card}"/>
-                        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
-                        <Style.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="BorderBrush" Value="#4A3B52"/>
-                                <Setter Property="Background" Value="#1B181F"/>
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
-                </Border.Style>
-                <Border.ToolTip>
-                    <StackPanel MaxWidth="340">
-                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Text="{Binding Description}" TextWrapping="Wrap"
-                                   Foreground="#B9AEBB" FontSize="11.5"/>
-                        <!-- 桥接限制 / 未生效原因 -->
-                        <TextBlock Text="{Binding RestoreFailure}" TextWrapping="Wrap"
-                                   Visibility="{Binding RestoreFailure, Converter={StaticResource TextVis}}"
-                                   Foreground="{DynamicResource Warn}" FontSize="11.5" Margin="0,5,0,0"/>
-                        <TextBlock Text="{Binding ExtraNote}" TextWrapping="Wrap"
-                                   Foreground="#D9A441" FontSize="11.5" Margin="0,5,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasExtraNote}" Value="False">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <TextBlock Text="{Binding Reason}" TextWrapping="Wrap"
-                                   Foreground="{DynamicResource Warn}" FontSize="11.5" Margin="0,5,0,0"
-                                   Visibility="{Binding Reason, Converter={StaticResource TextVis}}"/>
-                        <TextBlock Text="已挂起（切换场景后会自动恢复）" TextWrapping="Wrap"
-                                   Foreground="{DynamicResource Warn}" FontSize="11.5" Margin="0,5,0,0"
-                                   Visibility="{Binding IsSuspended, Converter={StaticResource Vis}}"/>
-                        <TextBlock Text="{Binding Id}" Foreground="#6E6673" FontSize="10.5" Margin="0,5,0,0"/>
-                    </StackPanel>
-                </Border.ToolTip>
+        <DataTemplate x:Key="Symbol">
+            <TextBlock Text="{Binding}" FontFamily="Segoe MDL2 Assets" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       FontSize="{Binding FontSize, RelativeSource={RelativeSource AncestorType=Button}}"
+                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+        </DataTemplate>
+        <DataTemplate x:Key="FeatureRow" DataType="{x:Type m:FeatureVm}">
+            <Border x:Name="CardRoot" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource Border}"
+                    Background="Transparent" ToolTip="{Binding Tooltip}" MinHeight="{DynamicResource ControlRowHeight}" Padding="8,4,14,4">
                 <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="36"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="88"/>
+                        <ColumnDefinition Width="58"/>
                     </Grid.ColumnDefinitions>
-
-                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal">
-                        <Rectangle Width="3" Height="14" RadiusX="1.5" RadiusY="1.5"
-                                   Fill="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"
-                                   Visibility="{Binding IsEnabled, Converter={StaticResource Vis}}"/>
-                        <TextBlock Text="{Binding Title}" FontSize="14.5" FontWeight="SemiBold"
-                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="Star" Style="{StaticResource IconBtn}" Content="&#xE734;" ContentTemplate="{StaticResource Symbol}"
+                            FontSize="15" ToolTip="加入常用" Click="Favorite_Click" Width="30" AutomationProperties.Name="切换常用"
+                            Visibility="{Binding HasToggle, Converter={StaticResource Vis}}"/>
+                    <TextBlock Grid.Column="0" Text="&#xE945;" FontFamily="Segoe MDL2 Assets" Margin="7,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource SubText}" Visibility="{Binding IsAction, Converter={StaticResource Vis}}"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="Detail" Visibility="{DynamicResource ControlRowDetails}" Text="{Binding Page}" FontSize="11.5" Margin="0,3,0,0"
+                                   Foreground="{DynamicResource SubText}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-
-                    <ToggleButton x:Name="FeatureSwitch" Grid.Row="0" Grid.Column="1" Style="{StaticResource Switch}"
-                                  VerticalAlignment="Center"
-                                  IsChecked="{Binding ToggleChecked, Mode=TwoWay}"
-                                  IsEnabled="{Binding CanApply}"
-                                  views:SwitchFeedback.IsLoading="{Binding IsBusy}"
-                                  AutomationProperties.Name="{Binding Title}"
-                                  AutomationProperties.ItemStatus="{Binding StateText}"
-                                  Visibility="{Binding HasToggle, Converter={StaticResource Vis}}"/>
-
-                    <TextBlock Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
-                               Text="{Binding Description}" Style="{StaticResource Sub}"
-                               TextWrapping="Wrap" MaxHeight="32" TextTrimming="CharacterEllipsis"
-                               Margin="0,5,0,0" Visibility="{Binding Description, Converter={StaticResource TextVis}}"/>
-
-                    <!-- 数值行：左侧控件按内容定宽，右侧状态文字吃掉剩余宽度（长原因会换行，不再压到按钮上） -->
-                    <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="0,9,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBox Style="{StaticResource ValueBox}" Width="88" Height="28"
-                                     Text="{Binding ValueDraft, UpdateSourceTrigger=PropertyChanged}"
-                                     IsReadOnly="{Binding IsBusy}"
-                                     Visibility="{Binding HasValue, Converter={StaticResource Vis}}"
-                                     GotKeyboardFocus="ValueBox_GotKeyboardFocus" KeyDown="ValueBox_KeyDown"
-                                     LostKeyboardFocus="ValueBox_LostKeyboardFocus"/>
-                            <Button x:Name="StepDown" Content="−" Style="{StaticResource Ghost}" Width="24" Height="28"
-                                    Padding="0" Margin="5,0,0,0" FontSize="13" Click="StepDown_Click"
-                                    IsEnabled="{Binding CanApply}"
-                                    Visibility="{Binding HasValue, Converter={StaticResource Vis}}"/>
-                            <Button x:Name="StepUp" Content="+" Style="{StaticResource Ghost}" Width="24" Height="28"
-                                    Padding="0" Margin="4,0,0,0" FontSize="12" Click="StepUp_Click"
-                                    IsEnabled="{Binding CanApply}"
-                                    Visibility="{Binding HasValue, Converter={StaticResource Vis}}"/>
-
-                            <Button Content="{Binding CardActionText}" Height="28" FontSize="11.5" Padding="10,0"
-                                    IsEnabled="{Binding CanUseCardAction}"
-                                    ToolTip="{Binding CardActionTip}"
-                                    Click="Action_Click">
-                                <Button.Style>
-                                    <Style TargetType="Button" BasedOn="{StaticResource Ghost}">
-                                        <Setter Property="Margin" Value="8,0,0,0"/>
-                                        <Style.Triggers>
-                                            <!-- 没有数值框时，按钮左边不需要留空 -->
-                                            <DataTrigger Binding="{Binding HasValue}" Value="False">
-                                                <Setter Property="Margin" Value="0"/>
-                                            </DataTrigger>
-                                            <!-- 已绑定热键：按钮直接显示按键组合 -->
-                                            <DataTrigger Binding="{Binding HasHotkey}" Value="True">
-                                                <Setter Property="Foreground" Value="{DynamicResource Jade}"/>
-                                                <Setter Property="BorderBrush" Value="{DynamicResource Jade}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Button.Style>
-                            </Button>
+                    <Border x:Name="Stepper" Grid.Column="2" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                            CornerRadius="6" Background="{DynamicResource Bg}" Height="32" VerticalAlignment="Center"
+                            Visibility="{Binding HasValue, Converter={StaticResource Vis}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="StepDown" Style="{StaticResource IconBtn}" Width="28" Content="−" FontSize="16"
+                                    ToolTip="减小数值" Click="StepDown_Click" IsEnabled="{Binding CanApply}"/>
+                            <TextBox Style="{StaticResource ValueBox}" Background="Transparent" BorderThickness="0" Width="64"
+                                     TextAlignment="Center" Padding="1" Text="{Binding ValueDraft, UpdateSourceTrigger=PropertyChanged}"
+                                     AutomationProperties.Name="{Binding Title}" ToolTip="直接输入，回车确认，Esc 撤回输入"
+                                     IsReadOnly="{Binding IsBusy}" GotKeyboardFocus="ValueBox_GotKeyboardFocus"
+                                     KeyDown="ValueBox_KeyDown" LostKeyboardFocus="ValueBox_LostKeyboardFocus"/>
+                            <Button x:Name="StepUp" Style="{StaticResource IconBtn}" Width="28" Content="+" FontSize="16"
+                                    ToolTip="增大数值" Click="StepUp_Click" IsEnabled="{Binding CanApply}"/>
                         </StackPanel>
-
-                        <TextBlock Grid.Column="1" Text="{Binding StateText}"
-                                   VerticalAlignment="Center" Margin="10,0,0,0"
-                                   TextWrapping="Wrap" TextAlignment="Right">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Sub}">
-                                    <Style.Triggers>
-                                        <!-- 开关本来就是关的，不再重复写「已关闭」 -->
-                                        <DataTrigger Binding="{Binding StateText}" Value="已关闭">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                        </DataTrigger>
-                                        <!-- 开了但游戏没生效：橙色，避免误以为已经生效 -->
-                                        <DataTrigger Binding="{Binding ShowNotApplied}" Value="True">
-                                            <Setter Property="Foreground" Value="#D9A441"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsUnsupported}" Value="True">
-                                            <Setter Property="Foreground" Value="#C0392B"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding IsBusy}" Value="True">
-                                            <Setter Property="Foreground" Value="#D9A441"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-
-                    <TextBlock Grid.Row="3" Grid.ColumnSpan="2" Margin="0,4,0,0"
-                               Text="{x:Static m:NumericInput.ErrorMessage}" Style="{StaticResource Sub}"
-                               Foreground="{DynamicResource ControlFocus}"
-                               Visibility="{Binding HasValueError, Converter={StaticResource Vis}}"/>
+                    </Border>
+                    <Button Grid.Column="3" Visibility="{Binding HasToggle, Converter={StaticResource Vis}}" x:Name="KeyBinding" Content="&#xE765;" ContentTemplate="{StaticResource Symbol}" Style="{StaticResource Btn}"
+                            Margin="5,0" Height="30" FontSize="16" Padding="1,0" Click="BindKey_Click"
+                            IsEnabled="{Binding CanInteract}" Foreground="{DynamicResource SubText}" ToolTip="设置快捷键" AutomationProperties.Name="设置快捷键"/>
+                    <ToggleButton x:Name="FeatureSwitch" Grid.Column="4" Style="{StaticResource Switch}"
+                                  HorizontalAlignment="Right" VerticalAlignment="Center" IsChecked="{Binding ToggleChecked, Mode=TwoWay}"
+                                  IsEnabled="{Binding CanApply}" views:SwitchFeedback.IsLoading="{Binding IsBusy}"
+                                  AutomationProperties.Name="{Binding Title}" AutomationProperties.ItemStatus="{Binding StateText}"
+                                  Visibility="{Binding HasToggle, Converter={StaticResource Vis}}"/>
+                    <Button Grid.Column="4" Style="{StaticResource Ghost}" Padding="5,0" Height="30" Click="Action_Click"
+                            Content="执行" ToolTip="立即执行一次" IsEnabled="{Binding CanApply}"
+                            Visibility="{Binding IsAction, Converter={StaticResource Vis}}"/>
                 </Grid>
             </Border>
+            <DataTemplate.Triggers>
+                <Trigger SourceName="CardRoot" Property="IsMouseOver" Value="True">
+                    <Setter TargetName="CardRoot" Property="Background" Value="{DynamicResource CardHover}"/>
+                </Trigger>
+                <DataTrigger Binding="{Binding IsFavorite}" Value="True">
+                    <Setter TargetName="Star" Property="Content" Value="&#xE735;"/>
+                    <Setter TargetName="Star" Property="Foreground" Value="{DynamicResource Warn}"/>
+                    <Setter TargetName="Star" Property="ToolTip" Value="移出常用"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasHotkey}" Value="True">
+                    <Setter TargetName="KeyBinding" Property="ContentTemplate" Value="{x:Null}"/>
+                    <Setter TargetName="KeyBinding" Property="Content" Value="{Binding Hotkey}"/>
+                    <Setter TargetName="KeyBinding" Property="FontSize" Value="11"/>
+                    <Setter TargetName="KeyBinding" Property="Foreground" Value="{DynamicResource Text}"/>
+                    <Setter TargetName="KeyBinding" Property="Background" Value="{DynamicResource Chip}"/>
+                    <Setter TargetName="KeyBinding" Property="ToolTip" Value="{Binding Hotkey}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsEnabled}" Value="True">
+                    <Setter TargetName="Detail" Property="Text" Value="{Binding StateText}"/>
+                    <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Jade}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ShowNotApplied}" Value="True">
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Warn}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding RestoreFailure, Converter={StaticResource TextVis}}" Value="Visible">
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="Detail" Property="Text" Value="{Binding RestoreFailure}"/>
+                    <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Warn}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsUnsupported}" Value="True">
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="Detail" Property="Text" Value="{Binding StateText}"/>
+                    <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Warn}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter TargetName="Detail" Property="Text" Value="{Binding StateText}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasValueError}" Value="True">
+                    <Setter TargetName="Detail" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="Detail" Property="Text" Value="{x:Static m:NumericInput.ErrorMessage}"/>
+                    <Setter TargetName="Detail" Property="Foreground" Value="{DynamicResource Warn}"/>
+                    <Setter TargetName="Stepper" Property="BorderBrush" Value="{DynamicResource Warn}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
     <Grid>
-        <!-- 阴影单独一层：不让整窗内容卷进离屏模糊，滚动和动画时省一大笔 -->
-        <Border x:Name="Shadow" Margin="16" CornerRadius="12" Background="#0B0B0E">
-            <Border.Effect>
-                <DropShadowEffect BlurRadius="28" ShadowDepth="4" Opacity="0.55" Color="#000000"/>
-            </Border.Effect>
+        <Border x:Name="Shadow" Margin="12" CornerRadius="12" Background="{DynamicResource Bg}">
+            <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.45" Color="Black"/></Border.Effect>
         </Border>
-
-        <Border x:Name="Shell" Margin="16" CornerRadius="12" BorderThickness="1"
-                BorderBrush="#241F2A">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                    <GradientStop Color="#0B0B0E" Offset="0"/>
-                    <GradientStop Color="#141018" Offset="1"/>
-                </LinearGradientBrush>
-            </Border.Background>
-
+        <Border x:Name="Shell" SizeChanged="Shell_SizeChanged" Margin="12" Background="{DynamicResource Bg}" CornerRadius="12"
+                BorderThickness="1" BorderBrush="{DynamicResource Border}">
             <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-
-            <!-- 署名条：作者声明 -->
-            <Border x:Name="AuthorStrip" Grid.Row="0" CornerRadius="12,12,0,0" Background="#1A1215"
-                    BorderThickness="0,0,0,1" BorderBrush="#2E2329" Padding="14,5">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <TextBlock Text="B站账号" FontSize="11.5" Foreground="#8C8390" VerticalAlignment="Center"/>
-                    <TextBlock Text=" KuugaOOO " FontSize="12.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource Gold}" VerticalAlignment="Center"/>
-                    <TextBlock Text="所做 · 其余账号发布的该修改器均为盗版"
-                               FontSize="11.5" Foreground="#8C8390" VerticalAlignment="Center"/>
-                </StackPanel>
-            </Border>
-
-            <!-- 水墨背景字：整块缓存成位图，不随窗口内容重绘 -->
-            <TextBlock Grid.Row="1" Text="刃" FontFamily="{StaticResource BrushFont}" FontSize="104"
-                       Foreground="#FFFFFF" Opacity="0.05" IsHitTestVisible="False"
-                       HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-12,262,0"
-                       CacheMode="BitmapCache"/>
-
-            <!-- 顶栏 -->
-            <Grid Grid.Row="1" Margin="22,16,14,12" Background="Transparent" MouseLeftButtonDown="Header_MouseDown">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="58"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="36"/>
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="178"/>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Width="44" Height="44" CornerRadius="8"
-                        Background="{DynamicResource Accent}" VerticalAlignment="Center">
-                    <Border.Effect>
-                        <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.5" Color="#C0392B"/>
-                    </Border.Effect>
-                    <TextBlock Text="影" FontFamily="{StaticResource BrushFont}" FontSize="26"
-                               Foreground="#FFF6F2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
-
-                <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="影之刃零" FontFamily="{StaticResource BrushFont}" FontSize="25"
-                                   Foreground="#F3EDE6" VerticalAlignment="Center"/>
-                        <Rectangle Width="1" Height="17" Fill="{DynamicResource Gold}" Margin="12,0"
-                                   VerticalAlignment="Center"/>
-                        <TextBlock Text="修改器" FontSize="13" Foreground="#A79CA8" VerticalAlignment="Center"/>
-                        <Border Background="#1E1B23" CornerRadius="4" Padding="6,2" Margin="10,0,0,0"
-                                BorderThickness="1" BorderBrush="{DynamicResource Border}" VerticalAlignment="Center">
-                            <TextBlock x:Name="CountBadge" Text="76 项" FontSize="10.5"
-                                       Foreground="{DynamicResource Jade}" HorizontalAlignment="Center"
-                                       VerticalAlignment="Center"/>
-                        </Border>
-                    </StackPanel>
-                    <TextBlock x:Name="SubtitleText" Text="水墨江湖 · 全功能训练器"
-                               Style="{StaticResource Sub}" Margin="1,3,0,0"/>
-                </StackPanel>
-
-                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="StatusPill" Background="#1B181F" CornerRadius="15" Padding="12,6"
-                            BorderThickness="1" BorderBrush="{DynamicResource Border}">
-                        <StackPanel Orientation="Horizontal">
-                            <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#6E6673"
-                                     VerticalAlignment="Center" Margin="0,0,7,0"/>
-                            <TextBlock x:Name="StatusText" Text="未连接" FontSize="12"
-                                       Foreground="#8C8390" VerticalAlignment="Center"/>
+                <Border x:Name="TitleBar" Grid.ColumnSpan="2" Background="{DynamicResource Panel}"
+                        BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1" CornerRadius="12,12,0,0"
+                        MouseLeftButtonDown="Header_MouseDown">
+                    <Grid Margin="16,0,10,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="176"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Width="34" Height="34" Background="{DynamicResource Accent}" CornerRadius="8">
+                                <TextBlock Text="影" FontFamily="{StaticResource BrushFont}" FontSize="24" Foreground="White"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="影之刃零" FontSize="16" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="VersionText" Style="{StaticResource Sub}" FontSize="10.5"/>
+                            </StackPanel>
                         </StackPanel>
-                    </Border>
-
-                    <Button x:Name="ConnectButton" Content="连接游戏" Style="{StaticResource AccentBtn}"
-                            Margin="10,0,0,0" Height="30" Click="Connect_Click"/>
-
-                    <Button Content="置顶" Style="{StaticResource IconBtn}" Width="40" Margin="6,0,0,0"
-                            Click="Pin_Click" x:Name="PinButton"/>
-                    <Button Content="□" Style="{StaticResource IconBtn}" Click="Max_Click" Margin="2,0,0,0"
-                            x:Name="MaxButton" ToolTip="铺满工作区 / 还原"/>
-                    <Button Content="—" Style="{StaticResource IconBtn}" Click="Min_Click" Margin="2,0,0,0"/>
-                    <Button Content="✕" Style="{StaticResource IconBtn}" Click="Close_Click"/>
-                </StackPanel>
-            </Grid>
-
-            <!-- 分隔线 -->
-            <Rectangle Grid.Row="2" Height="1" Fill="{DynamicResource Border}" Margin="22,0,22,0"/>
-
-            <!-- 水印：斜排淡字（不参与命中测试；位图缓存，避免每次重绘都重画一遍楷体大字） -->
-            <TextBlock Grid.Row="3" Text="KuugaOOO · 影之刃零修改器"
-                       FontFamily="{StaticResource BrushFont}" FontSize="44"
-                       Foreground="#FFFFFF" Opacity="0.045" IsHitTestVisible="False"
-                       HorizontalAlignment="Center" VerticalAlignment="Center"
-                       CacheMode="BitmapCache">
-                <TextBlock.RenderTransform>
-                    <RotateTransform Angle="-18" CenterX="0" CenterY="0"/>
-                </TextBlock.RenderTransform>
-            </TextBlock>
-
-            <!-- 主体：左侧分组导航 + 右侧内容 -->
-            <Grid Grid.Row="3" Margin="16,10,10,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="196"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Background="#0F0E12" CornerRadius="10"
-                        BorderThickness="1" BorderBrush="{DynamicResource Border}" Margin="6,0,10,0">
+                        <Border Grid.Column="1" Name="SearchSlot" IsHitTestVisible="False" Margin="0,0,18,0"/>
+                        <Button Grid.Column="1" Style="{StaticResource Ghost}" Click="OpenFinder_Click" HorizontalContentAlignment="Stretch"
+                                Height="34" MaxWidth="340" HorizontalAlignment="Left" Width="{Binding ActualWidth, ElementName=SearchSlot}" Margin="0,0,18,0" Padding="10,0"
+                                ToolTip="搜索功能或打开工具页面（Ctrl+K）">
+                            <DockPanel>
+                                <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                <TextBlock Text="Ctrl + K" DockPanel.Dock="Right" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" FontSize="11"/>
+                                <TextBlock Text="搜索功能和工具" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource SubText}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Button>
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource Btn}" Click="Status_Click" ToolTip="查看连接诊断" Padding="6,0" Height="32">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource SubText}" Margin="0,0,8,0"/>
+                                    <TextBlock x:Name="StatusText" Foreground="{DynamicResource SubText}" Text="未连接" MaxWidth="116" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="ConnectButton" Content="连接游戏" Style="{StaticResource Ghost}" Margin="4,0,12,0" Height="30" Click="Connect_Click"/>
+                            <Rectangle Width="1" Height="18" Fill="{DynamicResource Border}" Margin="0,0,6,0"/>
+                            <Button Content="&#xE718;" Style="{StaticResource IconBtn}" ContentTemplate="{StaticResource Symbol}" ToolTip="窗口置顶" Click="Pin_Click" x:Name="PinButton"/>
+                            <Button Content="&#xE921;" Style="{StaticResource IconBtn}" ContentTemplate="{StaticResource Symbol}" Click="Min_Click" ToolTip="最小化"/>
+                            <Button Content="&#xE922;" Style="{StaticResource IconBtn}" ContentTemplate="{StaticResource Symbol}" Click="Max_Click" x:Name="MaxButton" ToolTip="铺满工作区 / 还原"/>
+                            <Button Content="&#xE8BB;" Style="{StaticResource IconBtn}" ContentTemplate="{StaticResource Symbol}" Click="Close_Click" ToolTip="关闭"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,1,0">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="NavPanel" Margin="6,10,6,12"/>
+                        <StackPanel x:Name="NavPanel" Margin="10,4,10,6"/>
                     </ScrollViewer>
                 </Border>
-
-                <Grid Grid.Column="1">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <Grid Grid.Row="0" Margin="6,0,6,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel x:Name="PageHead" VerticalAlignment="Center">
-                            <TextBlock x:Name="PageTitle" Text="基础功能" FontSize="18" FontWeight="Bold"/>
-                            <TextBlock x:Name="PageSubtitle" Text="常用能力与资源控制" Style="{StaticResource Sub}"
-                                       Margin="0,2,0,0"/>
-                        </StackPanel>
-                        <StackPanel x:Name="SearchHost" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ToggleButton x:Name="OnlyEnabledFilter" Content="只看已开启" Style="{StaticResource ChipStyle}"
-                                          Height="28" Padding="9,0" ToolTip="查看所有分类中已开启的功能"
-                                          Click="OnlyEnabledFilter_Click"/>
-                            <Grid Width="220">
-                                <TextBox x:Name="SearchBox" Style="{StaticResource ValueBox}" Height="28"
-                                         TextChanged="Search_TextChanged" Padding="26,3,8,3"
-                                         AutomationProperties.Name="搜索所有功能"/>
-                                <Grid Width="14" Height="14" Margin="9,0,0,0" VerticalAlignment="Center"
-                                      HorizontalAlignment="Left" IsHitTestVisible="False">
-                                    <Ellipse Width="9.5" Height="9.5" Stroke="#6E6673" StrokeThickness="1.4"
-                                             HorizontalAlignment="Left" VerticalAlignment="Top"/>
-                                    <Path Data="M 9.4,9.4 L 13.4,13.4" Stroke="#6E6673" StrokeThickness="1.6"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                </Grid>
-                                <TextBlock x:Name="SearchHint" Text="搜索所有功能（Ctrl+F）" Style="{StaticResource Sub}"
-                                           Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <Grid Grid.Column="1" Grid.Row="1" Margin="0,8,0,8">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <WrapPanel x:Name="SubNav" Margin="20,5,12,4"/>
+                    <Grid x:Name="FeatureHost" Grid.Row="1" Margin="20,9,20,8">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,12" x:Name="SearchHost">
+                            <TextBlock Text="功能库" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBlock x:Name="CountBadge" Style="{StaticResource Sub}" VerticalAlignment="Center"/>
+                            <Grid Width="210" DockPanel.Dock="Right" Margin="10,0,0,0">
+                                <TextBox x:Name="SearchBox" Style="{StaticResource ValueBox}" Height="32" TextChanged="Search_TextChanged"
+                                         Padding="28,2,30,2" AutomationProperties.Name="搜索全部功能"/>
+                                <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource SubText}"
+                                           IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                <TextBlock Text="搜索全部功能   Ctrl+F" x:Name="SearchHint" Style="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                <Button Content="×" FontSize="16" Width="26" Click="ClearSearch_Click" HorizontalAlignment="Right" Style="{StaticResource IconBtn}"
+                                        ToolTip="清空搜索" Visibility="{Binding Text, ElementName=SearchBox, Converter={StaticResource TextVis}}"/>
                             </Grid>
-                        </StackPanel>
+                            <ToggleButton x:Name="OnlyEnabledFilter" Content="已开启" DockPanel.Dock="Right" Height="31" Padding="12,0"
+                                          Style="{StaticResource ChipStyle}" Click="OnlyEnabledFilter_Click"/>
+                            <ToggleButton x:Name="StarFilter" Content="常用" Height="31" HorizontalAlignment="Right" Padding="12,0" Margin="0,0,6,0"
+                                          Style="{StaticResource ChipStyle}" Click="OnlyEnabledFilter_Click"/>
+                        </DockPanel>
+                        <WrapPanel Grid.Row="1" x:Name="Categories" Margin="0,0,0,8"/>
+                        <Border Grid.Row="2" Background="{DynamicResource Card}" CornerRadius="10" BorderBrush="{DynamicResource Border}" BorderThickness="1">
+                            <Grid>
+                                <ScrollViewer x:Name="CardScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl x:Name="FeatureCards" ItemTemplate="{StaticResource FeatureRow}"/>
+                                </ScrollViewer>
+                                <TextBlock x:Name="EmptyHint" Style="{StaticResource Sub}" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
                     </Grid>
-
-                    <Grid Grid.Row="1">
-                        <Grid x:Name="FeatureHost">
-                            <ScrollViewer x:Name="CardScroll" VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0">
-                                <ItemsControl x:Name="FeatureCards" ItemTemplate="{StaticResource CardTemplate}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <views:CardGridPanel MinColumnWidth="380" MaxColumns="3"/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.GroupStyle>
-                                        <GroupStyle>
-                                            <GroupStyle.Panel>
-                                                <ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate>
-                                            </GroupStyle.Panel>
-                                            <GroupStyle.HeaderTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Margin="6,8,6,0"/>
-                                                </DataTemplate>
-                                            </GroupStyle.HeaderTemplate>
-                                        </GroupStyle>
-                                    </ItemsControl.GroupStyle>
-                                </ItemsControl>
-                            </ScrollViewer>
-
-                            <TextBlock x:Name="EmptyHint" Text="没有匹配的功能，试试其他关键词"
-                                       Style="{StaticResource Sub}" HorizontalAlignment="Center"
-                                       VerticalAlignment="Top" Margin="0,60,0,0" Visibility="Collapsed"/>
-                        </Grid>
-                        <ContentControl x:Name="PageHost" Visibility="Collapsed"/>
-                    </Grid>
+                    <ContentControl Grid.Row="1" x:Name="PageHost" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
                 </Grid>
-            </Grid>
-
-            <!-- 底栏 -->
-            <Grid Grid.Row="4" Margin="22,10,22,12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse Width="5" Height="5" Fill="{DynamicResource Gold}" VerticalAlignment="Center"
-                             Margin="0,0,7,0"/>
-                    <TextBlock x:Name="FooterInfo" Text="等待游戏连接" Style="{StaticResource Sub}"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock x:Name="PanelKeyHint" Text="F1 显隐" Style="{StaticResource Sub}"
-                               Margin="0,0,14,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="FooterShortcutHint" Text="Ctrl+F 搜索 · 拖标题移动窗口" Style="{StaticResource Sub}"
-                               Margin="0,0,14,0" VerticalAlignment="Center"/>
-                    <ToggleButton x:Name="RestoreToggle" Content="记住上次设置" Style="{StaticResource ChipStyle}"
-                                  Height="25" FontSize="11.5" Padding="10,0" Margin="0,0,12,0"
-                                  VerticalAlignment="Center"
-                                  Click="RestoreToggle_Click"
-                                  ToolTip="开启：下次打开修改器时，自动套用上次的开关与数值。关闭：每次启动都是全部关闭的干净状态。"/>
-                    <TextBlock x:Name="SaveHint" Text="状态已自动保存" Style="{StaticResource Sub}"
-                               VerticalAlignment="Center"/>
-                    <TextBlock Text="KuugaOOO" FontSize="10" Foreground="#4A3F4E" Margin="14,0,0,0"
-                               VerticalAlignment="Center" IsHitTestVisible="False"/>
-                </StackPanel>
-            </Grid>
-
+                <Border Grid.Row="2" Grid.ColumnSpan="2" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0" Padding="16,0">
+                    <DockPanel>
+                        <TextBlock x:Name="FooterInfo" DockPanel.Dock="Left" MaxWidth="255" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Style="{StaticResource Sub}"/>
+                        <TextBlock Text="KuugaOOO" DockPanel.Dock="Right" Style="{StaticResource Sub}" Margin="14,0,0,0" VerticalAlignment="Center" ToolTip="原作者 · B 站 KuugaOOO"/>
+                        <ToggleButton x:Name="RestoreToggle" DockPanel.Dock="Right" Style="{StaticResource ChipStyle}" Content="启动时恢复设置"
+                                      Height="25" Padding="9,0" Click="RestoreToggle_Click" FontSize="11.5"/>
+                        <TextBlock x:Name="SaveHint" Text="已自动保存" DockPanel.Dock="Right" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                        <TextBlock x:Name="PanelKeyHint" DockPanel.Dock="Right" Style="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                        <TextBlock x:Name="FooterShortcutHint" Style="{StaticResource Sub}" Margin="12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Border>
+                <Grid Grid.RowSpan="3" Grid.ColumnSpan="2" x:Name="FinderLayer" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle">
+                    <Border Background="#9904080C" MouseLeftButtonDown="FinderBackdrop_Click"/>
+                    <Border Background="{DynamicResource Card}" Padding="16" Margin="0,78,0,36" Width="550" VerticalAlignment="Top"
+                            CornerRadius="12" BorderThickness="1" BorderBrush="{DynamicResource Border}">
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Top" Text="搜索功能、工具或快捷键" FontSize="14" Margin="2,0,0,10" FontWeight="SemiBold"/>
+                            <TextBox DockPanel.Dock="Top" x:Name="FinderInput" Style="{StaticResource ValueBox}" Height="40" FontSize="15"
+                                     TextChanged="FinderInput_Changed" AutomationProperties.Name="搜索功能和工具"/>
+                            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Text="↑ ↓ 选择      Enter 定位      Esc 关闭" Margin="4,12,0,0"/>
+                            <TextBlock x:Name="FinderEmpty" Text="没有匹配的功能或工具" Margin="10,20" Style="{StaticResource Sub}" Visibility="Collapsed" DockPanel.Dock="Top"/>
+                            <ListBox x:Name="FinderResults" BorderThickness="0" Background="Transparent" MaxHeight="330" Margin="0,8,0,0"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" PreviewMouseLeftButtonUp="FinderResults_Click">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Template">
+                                            <Setter.Value><ControlTemplate TargetType="ListBoxItem">
+                                                <Border Name="box" Padding="12,10" CornerRadius="6" Background="Transparent"><ContentPresenter/></Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="Background" Value="{DynamicResource CardHover}"/></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="box" Property="Background" Value="{DynamicResource Chip}"/></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate></Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate><DataTemplate>
+                                    <DockPanel><TextBlock DockPanel.Dock="Right" Text="{Binding Group}" Foreground="{DynamicResource SubText}"/>
+                                        <TextBlock Text="{Binding Title}" FontSize="14"/></DockPanel>
+                                </DataTemplate></ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Border>
+                </Grid>
             <!-- 提示条 -->
-            <Border x:Name="Toast" Grid.Row="1" Grid.RowSpan="4" VerticalAlignment="Bottom"
+            <Border x:Name="Toast" Grid.RowSpan="3" Grid.ColumnSpan="2" VerticalAlignment="Bottom"
                     HorizontalAlignment="Center" Margin="0,0,0,58" CornerRadius="8"
                     Background="#E61E1B23" BorderThickness="1" BorderBrush="{DynamicResource Border}"
                     Padding="16,9" Opacity="0" IsHitTestVisible="False">
@@ -415,9 +265,9 @@
             </Border>
 
             <!-- 快捷键录入遮罩 -->
-            <Border x:Name="HotkeyLayer" Grid.Row="1" Grid.RowSpan="4" Background="#CC0B0B0E"
+            <Border x:Name="HotkeyLayer" Grid.RowSpan="3" Grid.ColumnSpan="2" Background="#CC0B0B0E"
                     Visibility="Collapsed">
-                <Border Background="#17151B" CornerRadius="10" BorderThickness="1"
+                <Border Background="{DynamicResource Card}" CornerRadius="10" BorderThickness="1"
                         BorderBrush="{DynamicResource Border}" Padding="26,22" Width="360"
                         VerticalAlignment="Center" HorizontalAlignment="Center">
                     <StackPanel>

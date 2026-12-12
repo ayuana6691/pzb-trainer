@@ -122,7 +122,7 @@ namespace PBZTrainer.Models
         }
 
         public bool HasValueError => HasValue && !NumericInput.TryParse(_valueDraft, out _);
-        public bool CanApply => !IsBusy && !HasValueError;
+        public bool CanApply => !IsBusy && IsSupported && !HasValueError;
         public bool CanUseCardAction => IsAction ? CanApply : CanInteract;
         public double NumericValue => NumericInput.TryParse(HasValue ? _valueDraft : _valueText, out var value)
             ? value : throw new FormatException(NumericInput.ErrorMessage);
@@ -171,6 +171,9 @@ namespace PBZTrainer.Models
                     Raise();
                     Raise(nameof(StateText));
                     Raise(nameof(IsUnsupported));
+                    Raise(nameof(CanApply));
+                    Raise(nameof(CanUseCardAction));
+                    Raise(nameof(Tooltip));
                 }
             }
         }

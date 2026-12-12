@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,6 +18,10 @@ namespace PBZTrainer.Views
         private readonly IEnumerable<FeatureVm> _features;
         private readonly Action _onChanged;
         private readonly Action<bool> _onCapture;
+
+        private readonly StackPanel _bindings = new();
+        public Action<FeatureVm> ChangeFeatureKey { get; set; }
+        public Func<string> AssistantKeys { get; set; }
 
         private readonly TextBlock _panelValue = Ui.Text("", 13, "Text", true);
         private readonly TextBlock _spawnValue = Ui.Sub("", 11.5, wrap: true);
@@ -52,49 +57,17 @@ namespace PBZTrainer.Views
             _onChanged = onChanged;
             _onCapture = onCapture;
 
-            Margin = new Thickness(22, 4, 22, 0);
-            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            var header = Ui.Col(2, Ui.Text("快捷键", 17, "Text", true),
-                Ui.Sub("唤出修改器、一键生成怪物都从这里设置；绑定后游戏内也生效。", 11.5, wrap: true));
-            header.Margin = new Thickness(0, 0, 0, 12);
-            Children.Add(header);
-
-            var panel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-            panel.Children.Add(BuildRow(
-                "唤出 / 隐藏修改器",
-                "在游戏里按一下就能把修改器窗口叫到最前，再按一下收起。",
-                _panelValue,
-                TogglePanelPicker));
-
-            panel.Children.Add(new Rectangle
-            {
-                Height = 1,
-                Fill = Ui.Brush("Divider"),
-                Margin = new Thickness(0, 8, 0, 8)
-            });
-
-            panel.Children.Add(BuildRow(
-                "一键生成怪物",
-                "在「生成怪物」页选中怪物后绑定；这里只显示当前值。",
-                _spawnValue,
-                null));
-
-            Grid.SetRow(panel, 1);
-            Children.Add(panel);
-
-            // 候选热键面板
-            _picker.Margin = new Thickness(0, 10, 0, 0);
+            Margin = new Thickness(20, 10, 20, 10);
             BuildPicker();
-            Grid.SetRow(_picker, 2);
-            Children.Add(_picker);
+            _picker.Margin = new Thickness(0, 8, 0, 0);
+            var shortcuts = Ui.Col(12, Ui.Text("快捷键", 19, "Text", true),
+                Ui.Panel(Ui.Col(4, BuildRow("显示或隐藏修改器", "在游戏中也可以唤出。", _panelValue, TogglePanelPicker), _picker)),
+                Ui.Panel(Ui.Col(10, Ui.Text("功能热键", 14, "Text", true), _bindings)),
+                Ui.Panel(BuildRow("一键生成怪物", "在「怪物与招式」选择怪物后绑定。", _spawnValue, null)));
+            Children.Add(Ui.Scroller(shortcuts));
 
             // 捕获遮罩
             _captureLayer.Child = _captureHint;
-            Grid.SetRow(_captureLayer, 0);
-            Grid.SetRowSpan(_captureLayer, 3);
             Panel.SetZIndex(_captureLayer, 99);
             _captureLayer.PreviewKeyDown += OnCaptureKeyDown;
             _captureLayer.MouseLeftButtonDown += (_, __) => EndCapture();
@@ -150,6 +123,23 @@ namespace PBZTrainer.Views
         public void Refresh()
         {
             if (_state == null) return;
+            _bindings.Children.Clear();
+            _bindings.Children.Add(Ui.Sub("Ctrl+K  全局搜索       Ctrl+F  页内搜索       Alt+←  返回上一页", wrap:true));
+            _bindings.Children.Add(Ui.Text(AssistantKeys?.Invoke() ?? "",13,"Jade",wrap:true));
+            var bound = _features.Where(f => f.HasToggle && f.HasHotkey).ToArray();
+            if (bound.Length == 0)
+                _bindings.Children.Add(Ui.Sub("点击常用面板或功能库里的键盘图标，就能为开关绑定热键。", wrap:true));
+            foreach (var vm in bound)
+            {
+                var row = new DockPanel();
+                var button = Ui.Button(vm.Hotkey, () => ChangeFeatureKey?.Invoke(vm), width:150);
+                button.ToolTip = "点击重新绑定，按退格键清除";
+                DockPanel.SetDock(button, Dock.Right);
+                row.Children.Add(button);
+                row.Children.Add(Ui.Text(vm.Title,13));
+                _bindings.Children.Add(row);
+            }
+            foreach (FrameworkElement child in _bindings.Children) child.Margin = new Thickness(0,4,0,5);
             _panelValue.Text = string.IsNullOrEmpty(_state.PanelToggleHotkey)
                 ? "未绑定"
                 : _state.PanelToggleHotkey;
@@ -162,7 +152,7 @@ namespace PBZTrainer.Views
                 if (parts.Count < 5) parts.Add($"{kv.Value.Hotkey} {kv.Value.Name}");
             }
             _spawnValue.Text = n == 0
-                ? "未绑定（在「生成怪物」页选中怪物后绑定，可绑多个）"
+                ? "未绑定"
                 : $"已绑定 {n} 个：{string.Join("、", parts)}" + (n > 5 ? " 等" : "");
         }
 
